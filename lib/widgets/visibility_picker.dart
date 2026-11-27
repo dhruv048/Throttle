@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../theme.dart';
+import 'ui.dart';
 
 /// Who can see a ride, in a sentence.
 String visibilityAudience(RideVisibility v) {
@@ -32,69 +33,13 @@ class VisibilityPicker extends StatelessWidget {
   };
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: AppColors.panel,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          for (final v in RideVisibility.values)
-            Expanded(child: _segment(v, on: v == value)),
-        ],
-      ),
-    );
-  }
-
-  Widget _segment(RideVisibility v, {required bool on}) {
-    final color = on ? AppColors.foreground : AppColors.mutedForeground;
-    return Semantics(
-      button: true,
-      selected: on,
-      child: GestureDetector(
-        onTap: () => onChanged(v),
-        behavior: HitTestBehavior.opaque,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
-          height: 40,
-          decoration: BoxDecoration(
-            color: on ? AppColors.card : Colors.transparent,
-            borderRadius: BorderRadius.circular(9),
-            boxShadow: on
-                ? [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.08),
-                      blurRadius: 6,
-                      offset: const Offset(0, 1),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(_icons[v],
-                  size: 16,
-                  color: on ? AppColors.primary : AppColors.mutedForeground),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  v.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 13, fontWeight: FontWeight.w600, color: color),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SegmentedPills(
+        options: RideVisibility.values,
+        value: value,
+        onChanged: onChanged,
+        label: (v) => v.label,
+        icon: visibilityIcon,
+      );
 }
 
 /// Asks who should see a ride, starting from [current]. Null if dismissed.
@@ -102,10 +47,6 @@ Future<RideVisibility?> showVisibilitySheet(
     BuildContext context, RideVisibility current) {
   return showModalBottomSheet<RideVisibility>(
     context: context,
-    backgroundColor: AppColors.card,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
     builder: (ctx) => SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 20, 8, 8),

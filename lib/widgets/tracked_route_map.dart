@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import '../models/geo.dart';
 import '../models/models.dart';
 import '../theme.dart';
 import 'map_tiles.dart';
 
 class TrackedRouteMap extends StatelessWidget {
-  const TrackedRouteMap({
+  const TrackedRouteMap._({
     super.key,
     required this.points,
     this.height = 220,
@@ -28,15 +29,10 @@ class TrackedRouteMap extends StatelessWidget {
     bool attribution = true,
     bool dark = false,
   }) {
-    const maxPoints = 400;
-    final step = (track.length / maxPoints).ceil().clamp(1, track.length + 1);
-    final pts = <LatLng>[
-      for (var i = 0; i < track.length; i += step)
-        LatLng(track[i].lat, track[i].lng),
-      if (track.isNotEmpty && (track.length - 1) % step != 0)
-        LatLng(track.last.lat, track.last.lng),
+    final pts = [
+      for (final p in downsampleTrack(track, 400)) LatLng(p.lat, p.lng),
     ];
-    return TrackedRouteMap(
+    return TrackedRouteMap._(
       key: key,
       points: pts,
       height: height,
@@ -113,7 +109,7 @@ class TrackedRouteMap extends StatelessWidget {
                 interactionOptions: interactive ? _interaction : _static,
               ),
         children: [
-          MapTiles.layer(dark: dark),
+          MapTileLayer(dark: dark),
           if (points.length > 1)
             PolylineLayer(
               polylines: [
@@ -132,32 +128,19 @@ class TrackedRouteMap extends StatelessWidget {
                 point: points.first,
                 width: 14,
                 height: 14,
-                child: const _Dot(color: Color(0xFF2F9E44)),
+                child: const _Dot(color: AppColors.success),
               ),
               if (points.length > 1)
                 Marker(
                   point: points.last,
                   width: 14,
                   height: 14,
-                  child: const _Dot(color: Color(0xFFC92A2A)),
+                  child: const _Dot(color: AppColors.danger),
                 ),
             ],
           ),
           if (pins.isNotEmpty) MarkerLayer(markers: pins),
-          // Required by the OpenStreetMap tile licence.
-          if (attribution)
-            Align(
-              alignment: Alignment.bottomRight,
-              child: Container(
-                margin: const EdgeInsets.all(4),
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                color: Colors.white.withValues(alpha: 0.75),
-                child: const Text(
-                  '© OpenStreetMap',
-                  style: TextStyle(fontSize: 9, color: Color(0xFF555555)),
-                ),
-              ),
-            ),
+          if (attribution) const OsmAttribution(),
         ],
       ),
     );

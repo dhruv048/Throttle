@@ -4,25 +4,31 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/models.dart';
+import '../services/kept_rows.dart';
 import '../services/achievements.dart';
 import '../services/data_changes.dart';
 import '../services/db_log.dart';
 import '../services/local_ride_store.dart';
 import 'bike_repository.dart';
 import 'journal_repository.dart';
+import 'postgrest_errors.dart';
 
 class RideRepository {
   RideRepository({
-    SupabaseClient? client,
-    LocalRideStore? store,
-    BikeRepository? bikes,
-    JournalRepository? journal,
-    DataChanges changes = const DataChanges(),
-  })  : _client = client ?? Supabase.instance.client,
-        _store = store ?? LocalRideStore(),
-        _bikes = bikes ?? BikeRepository(),
-        _journal = journal ?? JournalRepository(client: client),
-        _changes = changes;
+    required SupabaseClient client,
+    required LocalRideStore store,
+    required BikeRepository bikes,
+    required JournalRepository journal,
+    required DataChanges changes,
+    KeptRows? kept,
+  })  : _client = client,
+        _store = store,
+        _bikes = bikes,
+        _journal = journal,
+        _changes = changes,
+        _kept = kept;
+
+  final KeptRows? _kept;
 
   final SupabaseClient _client;
   final LocalRideStore _store;
@@ -35,10 +41,10 @@ class RideRepository {
 
   /// Rides (by local id) whose card or photos are uploading right now, so a
   /// save and a background sync don't both upload them.
-  static final _uploadingExtras = <String>{};
+  final _uploadingExtras = <String>{};
 
   /// Rides whose photos changed while they were uploading: another pass.
-  static final _mediaAgain = <String>{};
+  final _mediaAgain = <String>{};
 
   /// Saves a finished ride to the rider's profile with the visibility it
   /// carries: on the phone first (instantly), then uploaded, or synced later
@@ -51,7 +57,16 @@ class RideRepository {
   ///
   /// Saving a ride that was saved before (resumed and finished again)
   /// brings the uploaded one up to date.
-  Future<PendingRide> saveRide(PendingRide ride, {Uint8List? card}) async {
+  /// Uploads under way, by ride: the same ride's go one after another, so a
+  /// ride resumed and finished again never races its earlier upload.
+  final _uploads = <String, Future<void>>{};
+
+  /// Saves [ride] on the phone, then uploads it. With [waitForUpload] false
+  /// it returns as soon as the ride is on the phone (so nothing waits on the
+  /// network, offline included) and the upload carries on behind; a ride
+  /// that can't go up now stays queued for [RideSyncService].
+  Future<PendingRide> saveRide(PendingRide ride,
+      {Uint8List? card, bool waitForUpload = true}) async {
     final uid = _client.auth.currentUser?.id;
     if (uid == null) {
       throw const AuthException('Sign in to save a ride');
@@ -75,20 +90,53 @@ class RideRepository {
     // Shows up right away (as "waiting to sync") in the rider's lists.
     _changes.rides();
 
-    try {
-      final remote = await uploadPending(pending);
-      await _store.markSynced(pending.localId, remote.id);
-      pending.synced = true;
-      pending.remoteId = remote.id;
-      _changes.rides();
-      _changes.bikes(); // the server credited the bike's km
-      unawaited(_uploadExtras(pending));
-    } catch (e) {
-      // Kept in local queue for RideSyncService.
-      debugPrint('Ride upload deferred: $e');
-    }
-
+    final upload = _upload(pending);
+    if (waitForUpload) await upload;
     return pending;
+  }
+
+  Future<void> _catchUp(String rideId, PendingRide uploaded) async {
+    final latest = await _store.find(uploaded.localId);
+    final uid = _client.auth.currentUser?.id;
+    if (latest == null || uid == null) return;
+    final details = _details(latest);
+    if (mapEquals(details, _details(uploaded)) &&
+        latest.bikeId == uploaded.bikeId) {
+      return;
+    }
+    final row = {
+      ...details,
+      if (latest.bikeId != null) 'bike_id': latest.bikeId,
+    };
+    logDbWrite('rides UPDATE id=$rideId (caught up)', row);
+    await _client.from('rides').update(row).eq('id', rideId).eq('user_id', uid);
+  }
+
+  Future<void> _upload(PendingRide pending) {
+    final id = pending.localId;
+    late final Future<void> next;
+    next = (_uploads[id] ?? Future<void>.value()).then((_) async {
+      try {
+        final remote = await uploadPending(pending);
+        await _store.markSynced(pending.localId, remote.id);
+        pending.synced = true;
+        pending.remoteId = remote.id;
+        // Changed while it was going up (named after where it went, say):
+        // those changes follow it. Later ones go up by themselves
+        // ([updateSaved]), now that it's marked uploaded.
+        await _catchUp(remote.id, pending);
+        _changes.rides();
+        _changes.bikes(); // the server credited the bike's km
+        unawaited(_uploadExtras(pending));
+      } catch (e) {
+        // Kept in local queue for RideSyncService.
+        debugPrint('Ride upload deferred: $e');
+      }
+    }).whenComplete(() {
+      if (identical(_uploads[id], next)) _uploads.remove(id);
+    });
+    _uploads[id] = next;
+    return next;
   }
 
   /// The editable parts of a ride, as the `rides` table has them.
@@ -111,14 +159,12 @@ class RideRepository {
     }
 
     // Every ride is credited to a bike: the one picked by name, else primary.
-    var bikeId = pending.bikeId;
-    if (bikeId == null) {
-      final bikes = await _bikes.listForUser(uid);
-      bikeId = bikes.where((b) => b.name == pending.bikeName).firstOrNull?.id ??
-          bikes.firstOrNull?.id; // listForUser puts the primary first
-    }
+    Future<String?> bikeByName() async =>
+        creditedBike(await _bikes.listForUser(uid), name: pending.bikeName)?.id;
 
-    final row = {
+    final bikeId = pending.bikeId ?? await bikeByName();
+
+    final row = <String, dynamic>{
       ..._details(pending),
       'bike_id': bikeId,
       'distance_km': pending.distanceKm,
@@ -138,13 +184,24 @@ class RideRepository {
     RideRecord ride;
     var trackNeeded = true;
     try {
-      final insertRow = {...row, 'user_id': uid, 'local_id': pending.localId};
-      logDbWrite('rides INSERT', insertRow);
-      final inserted =
-          await _client.from('rides').insert(insertRow).select().single();
+      Future<Map<String, dynamic>> insert() {
+        final insertRow = {...row, 'user_id': uid, 'local_id': pending.localId};
+        logDbWrite('rides INSERT', insertRow);
+        return _client.from('rides').insert(insertRow).select().single();
+      }
+
+      Map<String, dynamic> inserted;
+      try {
+        inserted = await insert();
+      } on PostgrestException catch (e) {
+        // The bike was deleted before this ride synced: credit another.
+        if (!e.isMissingReference || row['bike_id'] == null) rethrow;
+        row['bike_id'] = await bikeByName();
+        inserted = await insert();
+      }
       ride = RideRecord.fromJson(Map<String, dynamic>.from(inserted));
     } on PostgrestException catch (e) {
-      if (e.code != '23505') rethrow;
+      if (!e.isDuplicate) rethrow;
       final existing = RideRecord.fromJson(Map<String, dynamic>.from(
           await _client
               .from('rides')
@@ -226,8 +283,7 @@ class RideRepository {
             .from('rides')
             .update({'card_image_url': url}).eq('id', rideId);
       } on StorageException catch (e) {
-        final status = int.tryParse(e.statusCode ?? '') ?? 0;
-        if (status < 400 || status >= 500) rethrow;
+        if (!_refused(e.statusCode)) rethrow;
         debugPrint('Ride card refused (${e.statusCode}): ${e.message}');
       }
       await _store.markCardUploaded(ride.localId, url);
@@ -239,6 +295,13 @@ class RideRepository {
   }
 
   static String _cardPath(String uid, String localId) => '$uid/$localId.jpg';
+
+  /// The server answered that it won't take an upload (too big, the wrong
+  /// kind, no bucket): trying again won't help, unlike network trouble.
+  static bool _refused(String? statusCode) {
+    final status = int.tryParse(statusCode ?? '') ?? 0;
+    return status >= 400 && status < 500;
+  }
 
   /// Posts [jpeg] as the ride card of the saved ride [ride], or takes its
   /// card off (null). Kept on the phone and uploaded when it can be.
@@ -381,11 +444,10 @@ class RideRepository {
           );
           uploaded++;
         } on StorageException catch (e) {
-          final status = int.tryParse(e.statusCode ?? '') ?? 0;
-          if (status < 400 || status >= 500) rethrow;
+          if (!_refused(e.statusCode)) rethrow;
           debugPrint('Ride photo refused (${e.statusCode}): ${e.message}');
         } on PostgrestException catch (e) {
-          if ((int.tryParse(e.code ?? '') ?? 0) >= 500) rethrow;
+          if (e.isTransient) rethrow;
           debugPrint('Ride photo refused (${e.code}): ${e.message}');
         } on ArgumentError catch (e) {
           debugPrint('Ride photo skipped: $e');
@@ -409,65 +471,88 @@ class RideRepository {
     }).eq('id', rideId);
   }
 
-  Future<List<RideRecord>> listForUser(String userId, {int limit = 30}) async {
-    final rows = await _client
-        .from('rides')
-        .select()
-        .eq('user_id', userId)
-        .order('created_at', ascending: false)
-        .limit(limit);
-    return (rows as List)
-        .map((e) => RideRecord.fromJson(Map<String, dynamic>.from(e as Map)))
-        .toList();
-  }
-
   /// The ride's track, replacing any it had (a resumed ride's is longer).
-  Future<void> _putTrack(String rideId, List<TrackPoint> points) {
-    final track = {'ride_id': rideId, 'points': encodeTrack(points)};
+  Future<void> _putTrack(String rideId, List<TrackPoint> points) async {
+    // Free riders' altitudes stay on the phone: only Pro's charts use them.
+    final track = {
+      'ride_id': rideId,
+      'points': encodeTrack(points, elevation: await _keepsAltitudes()),
+    };
     logDbWrite('ride_tracks UPSERT (${points.length} points)', track);
-    return _client.from('ride_tracks').upsert(track, onConflict: 'ride_id');
+    await _client.from('ride_tracks').upsert(track, onConflict: 'ride_id');
   }
 
-  /// A ride in a list: the ride, its rider and bike, and its track's
-  /// preview (see `20261018000000_track_previews.sql`), or the full track.
-  static String _feedSelect({bool preview = true}) => '*, '
-      'rider:profiles(id, username, display_name, avatar_url, city), '
-      'bike:bikes(name, photo_url), '
+  /// A ride in a list: the ride, its rider (with their country) and bike,
+  /// and its track's preview (see `20261018000000_track_previews.sql`), or
+  /// the full track.
+  static String _feedSelect(
+          {bool preview = true, bool country = true, bool kind = true}) =>
+      '*, '
+      'rider:profiles(id, username, display_name, avatar_url, city'
+      '${country ? ', country' : ''}), '
+      'bike:bikes(name, photo_url${kind ? ', kind' : ''}), '
       'track:ride_tracks(${preview ? 'preview' : 'points'})';
 
-  /// The server has no track previews yet (the migration isn't applied):
-  /// lists load full tracks instead.
-  static bool _noPreviews = false;
-
-  /// Tests: forget that the server had no previews.
-  @visibleForTesting
-  static void debugReset() => _noPreviews = false;
-
-  /// Runs a list query for rides, with track previews when the server has
-  /// them.
-  Future<List> _listRides(Future<dynamic> Function(String select) query) async {
-    if (!_noPreviews) {
-      try {
-        return await query(_feedSelect()) as List;
-      } on PostgrestException catch (e) {
-        final missing = e.code == '42703' || e.message.contains('preview');
-        if (!missing) rethrow;
-        debugPrint('No track previews on the server yet: ${e.message}');
-        _noPreviews = true;
-      }
+  /// Whether the signed-in rider's tracks keep their altitudes: Pro riders'
+  /// do. When it can't be told (offline, or no Pro yet on the server), they
+  /// do, so nothing is lost.
+  Future<bool> _keepsAltitudes() async {
+    final uid = _client.auth.currentUser?.id;
+    if (uid == null) return true;
+    try {
+      final row = await _client
+          .from('profiles')
+          .select('pro_until')
+          .eq('id', uid)
+          .maybeSingle();
+      final until = DateTime.tryParse(row?['pro_until'] as String? ?? '');
+      return until != null && until.isAfter(DateTime.now());
+    } catch (_) {
+      return true;
     }
-    return await query(_feedSelect(preview: false)) as List;
   }
 
-  /// Rides the current viewer may see (RLS applies visibility), newest first.
-  Future<List<FeedItem>> feed({int limit = 30}) async {
-    final at = DateTime.now();
-    final rows = await _listRides((select) => _client
-        .from('rides')
-        .select(select)
-        .order('created_at', ascending: false)
-        .limit(limit));
-    return _toFeedItems(rows, at);
+  // What the server turned out not to have yet (a migration not applied),
+  // learnt from the first query that needed it: lists do without.
+
+  /// No track previews: lists load full tracks instead.
+  bool _noPreviews = false;
+
+  /// No `profiles.country`: riders show without flags.
+  bool _noCountries = false;
+
+  /// No `bikes.kind`: every vehicle shows as a motorcycle.
+  bool _noKinds = false;
+
+  /// No `popular_ride_ids()`: popular rides go by kudos alone.
+  bool _noPopularRanking = false;
+
+  /// Runs a list query for rides, with track previews and riders' countries
+  /// when the server has them.
+  Future<List> _listRides(Future<dynamic> Function(String select) query) async {
+    while (true) {
+      try {
+        return await query(_feedSelect(
+            preview: !_noPreviews,
+            country: !_noCountries,
+            kind: !_noKinds)) as List;
+      } on PostgrestException catch (e) {
+        final missing = e.isMissingColumn || e.message.contains('preview');
+        if (!missing) rethrow;
+        if (!_noKinds && e.message.contains('kind')) {
+          debugPrint('No vehicle kinds on the server yet: ${e.message}');
+          _noKinds = true;
+        } else if (!_noCountries && e.message.contains('country')) {
+          debugPrint('No rider countries on the server yet: ${e.message}');
+          _noCountries = true;
+        } else if (!_noPreviews) {
+          debugPrint('No track previews on the server yet: ${e.message}');
+          _noPreviews = true;
+        } else {
+          rethrow;
+        }
+      }
+    }
   }
 
   /// One feed ride by id (e.g. announced by Realtime), or null if this rider
@@ -480,16 +565,56 @@ class RideRepository {
     return items.firstOrNull;
   }
 
-  /// Most-kudosed public rides of the last [days] days.
-  Future<List<FeedItem>> popular({int days = 30, int limit = 20}) async {
+  /// Discover's popular rides, one page at a time: public rides ranked by
+  /// kudos and comments, newer ones first among equals (see
+  /// `popular_ride_ids()`), without the rider's own. Until that function is
+  /// on the server, by kudos alone.
+  Future<List<FeedItem>> popularPage({int offset = 0, int limit = 10}) async {
     final at = DateTime.now();
-    final since = at.toUtc().subtract(Duration(days: days));
+    List<String>? ids;
+    if (!_noPopularRanking) {
+      try {
+        final result = await _client.rpc('popular_ride_ids',
+            params: {'p_offset': offset, 'p_limit': limit}) as List;
+        ids = [for (final r in result) '${(r as Map)['id']}'];
+      } on PostgrestException catch (e) {
+        if (!e.isMissingFunction) rethrow;
+        debugPrint('No popular_ride_ids() on the server yet: ${e.message}');
+        _noPopularRanking = true;
+      }
+    }
+    if (ids != null) {
+      if (ids.isEmpty) return [];
+      final rows = await _listRides((select) =>
+          _client.from('rides').select(select).inFilter('id', ids!));
+      final order = {for (var i = 0; i < ids.length; i++) ids[i]: i};
+      rows.sort((a, b) =>
+          (order['${a['id']}'] ?? 0).compareTo(order['${b['id']}'] ?? 0));
+      return _toFeedItems(rows, at);
+    }
+    final uid = _client.auth.currentUser?.id;
+    final rows = await _listRides((select) {
+      var q = _client.from('rides').select(select).eq('visibility', 'public');
+      if (uid != null) q = q.neq('user_id', uid);
+      return q
+          .order('kudos_count', ascending: false)
+          .order('created_at', ascending: false)
+          .range(offset, offset + limit - 1);
+    });
+    return _toFeedItems(rows, at);
+  }
+
+  /// Rides this rider may see whose title or places match [query], newest
+  /// first.
+  Future<List<FeedItem>> search(String query, {int limit = 30}) async {
+    final term = query.trim().replaceAll(RegExp(r'[%,()*]'), '');
+    if (term.isEmpty) return [];
+    final at = DateTime.now();
     final rows = await _listRides((select) => _client
         .from('rides')
         .select(select)
-        .eq('visibility', 'public')
-        .gte('created_at', since.toIso8601String())
-        .order('kudos_count', ascending: false)
+        .or('title.ilike.%$term%,end_place.ilike.%$term%,'
+            'start_place.ilike.%$term%')
         .order('created_at', ascending: false)
         .limit(limit));
     return _toFeedItems(rows, at);
@@ -515,18 +640,68 @@ class RideRepository {
         .order('started_at', ascending: false, nullsFirst: false)
         .order('created_at', ascending: false)
         .range(offset, offset + limit - 1));
-    return _toFeedItems(rows, at);
+    final items = await _toFeedItems(rows, at);
+    // The rider's own first page, for Home to show at once next time.
+    if (offset == 0 && userId == _client.auth.currentUser?.id) {
+      _kept?.write(userId, 'my_rides', {
+        'rows': rows,
+        'liked': [
+          for (final f in items)
+            if (f.likedByMe) f.ride.id,
+        ],
+      });
+    }
+    return items;
+  }
+
+  /// The rider's own first page of rides as last loaded; null if none is
+  /// kept.
+  Future<List<FeedItem>?> keptMyRides() async {
+    final uid = _client.auth.currentUser?.id;
+    if (uid == null) return null;
+    final kept = await _kept?.read(uid, 'my_rides');
+    if (kept is! Map || kept['rows'] is! List) return null;
+    final liked = {...?(kept['liked'] as List?)?.cast<String>()};
+    return [
+      for (final e in kept['rows'] as List)
+        FeedItem.fromJson(Map<String, dynamic>.from(e as Map),
+            likedByMe: liked.contains(e['id'])),
+    ];
   }
 
   Future<int> countForUser(String userId) =>
       _client.from('rides').count(CountOption.exact).eq('user_id', userId);
+
+  /// [userId]'s rides the signed-in rider may see: how many, how far in
+  /// all, and the fastest any of them went.
+  Future<({int rides, double km, double topKmh})> statsForUser(
+      String userId) async {
+    const page = 1000; // PostgREST max_rows
+    var rides = 0;
+    var km = 0.0, top = 0.0;
+    for (var from = 0;; from += page) {
+      final rows = await _client
+          .from('rides')
+          .select('distance_km, max_speed_kmh')
+          .eq('user_id', userId)
+          .order('created_at')
+          .range(from, from + page - 1) as List;
+      for (final r in rows) {
+        rides++;
+        km += (r['distance_km'] as num?)?.toDouble() ?? 0;
+        final speed = (r['max_speed_kmh'] as num?)?.toDouble() ?? 0;
+        if (speed > top) top = speed;
+      }
+      if (rows.length < page) return (rides: rides, km: km, topKmh: top);
+    }
+  }
 
   /// Lightweight rows of every ride the rider has uploaded, for totals.
   Future<List<RideRecord>> myRideHistory() async {
     final uid = _client.auth.currentUser?.id;
     if (uid == null) return [];
     const page = 1000; // PostgREST max_rows
-    final out = <RideRecord>[];
+    final all = [];
     for (var from = 0;; from += page) {
       final rows = await _client
           .from('rides')
@@ -536,11 +711,25 @@ class RideRepository {
           .eq('user_id', uid)
           .order('created_at')
           .range(from, from + page - 1) as List;
-      out.addAll(rows.map(
-          (e) => RideRecord.fromJson(Map<String, dynamic>.from(e as Map))));
-      if (rows.length < page) return out;
+      all.addAll(rows);
+      if (rows.length < page) break;
     }
+    _kept?.write(uid, 'history', all);
+    return _decodeHistory(all);
   }
+
+  /// [myRideHistory] as last loaded; null if none is kept.
+  Future<List<RideRecord>?> keptRideHistory() async {
+    final uid = _client.auth.currentUser?.id;
+    if (uid == null) return null;
+    final rows = await _kept?.read(uid, 'history');
+    return rows is List ? _decodeHistory(rows) : null;
+  }
+
+  static List<RideRecord> _decodeHistory(List rows) => [
+        for (final e in rows)
+          RideRecord.fromJson(Map<String, dynamic>.from(e as Map)),
+      ];
 
   /// The flags [userId]'s rides planted (see [flagPoint]), of the rides this
   /// rider may see, newest first.
@@ -574,6 +763,10 @@ class RideRepository {
         RiderStanding.fromJson(Map<String, dynamic>.from(r as Map)),
     ];
   }
+
+  /// The ride saved from this phone as [localId], uploaded or not, while the
+  /// phone still keeps it.
+  Future<PendingRide?> savedHere(String localId) => _store.find(localId);
 
   /// Rides saved on this device for the signed-in rider that haven't synced.
   Future<List<PendingRide>> myPendingRides() async {
@@ -641,7 +834,8 @@ class RideRepository {
     if (uid == null) throw const AuthException('Not signed in');
     final stored = localId == null
         ? null
-        : await _store.setVisibility(localId, visibility);
+        : await _store.update(
+            localId, (r) => r.copyWith(visibility: visibility));
     try {
       final update = _client
           .from('rides')
@@ -660,9 +854,7 @@ class RideRepository {
   Future<void> deleteSavedRide(PendingRide ride) async {
     final uid = _client.auth.currentUser?.id;
     if (uid == null) throw const AuthException('Not signed in');
-    final stored = (await _store.loadAll())
-        .where((r) => r.localId == ride.localId)
-        .firstOrNull;
+    final stored = await _store.find(ride.localId);
     final uploaded = ride.synced || (stored?.synced ?? false);
     try {
       // By local_id, so it also catches a background sync racing this delete.

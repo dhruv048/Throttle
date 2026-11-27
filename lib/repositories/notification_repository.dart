@@ -8,9 +8,9 @@ import '../services/data_changes.dart';
 /// them read.
 class NotificationRepository {
   NotificationRepository({
-    SupabaseClient? client,
-    DataChanges changes = const DataChanges(),
-  })  : _client = client ?? Supabase.instance.client,
+    required SupabaseClient client,
+    required DataChanges changes,
+  })  : _client = client,
         _changes = changes;
 
   final SupabaseClient _client;

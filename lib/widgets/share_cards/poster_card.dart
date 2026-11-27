@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import '../../format.dart';
 import '../../models/models.dart';
 import '../../theme.dart';
-import '../share_card.dart';
+import 'design.dart';
+import '../throttle_mark.dart';
+import 'kit.dart';
 import '../track_shape.dart';
 import '../../units.dart';
 
@@ -52,7 +54,7 @@ class PosterCard extends StatelessWidget {
             ),
           ),
         // With no photo or map, the route fills the space above the text.
-        if (plain && item.points.length >= 2)
+        if (plain && item.hasTrack)
           Positioned(
             left: 40,
             right: 40,
@@ -152,12 +154,12 @@ class PosterCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (item.bikeText != null || item.riderText != null) ...[
+              if (item.bikeText != null || item.riderText.isNotEmpty) ...[
                 const SizedBox(height: 14),
                 Row(
                   children: [
                     if (item.bikeText != null) ...[
-                      Icon(Icons.two_wheeler, size: 13, color: soft),
+                      Icon(item.vehicleIcon, size: 13, color: soft),
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(item.bikeText!,
@@ -168,8 +170,8 @@ class PosterCard extends StatelessWidget {
                       ),
                     ],
                     const Spacer(),
-                    if (item.riderText != null)
-                      Text(item.riderText!,
+                    if (item.riderText.isNotEmpty)
+                      Text(item.riderText,
                           style: labelMono(size: 10.5, color: soft)
                               .copyWith(letterSpacing: 0.4)),
                   ],

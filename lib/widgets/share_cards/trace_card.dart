@@ -3,9 +3,12 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../format.dart';
+import '../../models/geo.dart';
 import '../../models/models.dart';
 import '../../theme.dart';
-import '../share_card.dart';
+import 'design.dart';
+import '../throttle_mark.dart';
+import 'kit.dart';
 import '../track_shape.dart';
 import '../../units.dart';
 
@@ -23,15 +26,15 @@ class TraceCard extends StatelessWidget {
     final units = context.units;
     final photo = showsPhoto(item, design);
     final map = showsMap(item, design);
-    final hasTrack = item.points.length >= 2;
+    final hasTrack = item.hasTrack;
     final started = item.startedLocal;
     final meta = [
       if (item.dayText != null) item.dayText!,
-      if (started != null) clockText(started),
+      if (started != null) clockTime(started),
       if (item.placesText != null) item.placesText!,
     ].join('  ·  ');
     final footer = [
-      if (item.riderText != null) item.riderText!,
+      if (item.riderText.isNotEmpty) item.riderText,
       if (item.bikeText != null) item.bikeText!,
     ].join('  ·  ');
 
@@ -44,7 +47,6 @@ class TraceCard extends StatelessWidget {
           plain: _plain(),
           // The route fills the middle, between the headline and the stats.
           mapPadding: const EdgeInsets.fromLTRB(36, 112, 36, 150),
-          darkMap: true,
         ),
         if (photo) ColoredBox(color: Colors.black.withValues(alpha: 0.45)),
         if (photo || map)
@@ -299,8 +301,8 @@ class _GlowRoutePainter extends CustomPainter {
       heat = [for (var i = 0; i < pts.length - 1; i++) i / (pts.length - 1)];
     }
     for (var i = 0; i < pts.length - 1; i++) {
-      canvas.drawLine(
-          pts[i], pts[i + 1], stroke(3.6)..color = heatColor(heat[i]));
+      canvas.drawLine(pts[i], pts[i + 1],
+          stroke(3.6)..color = lerpColors(heatColors, heat[i]));
     }
     canvas.drawPath(
         path, stroke(1.1)..color = Colors.white.withValues(alpha: 0.3));

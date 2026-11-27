@@ -149,7 +149,7 @@ cmd_print() {
 Register each SHA-1 you build with (debug for testing, release for the APK you
 share) in Google Cloud Console → APIs & Services → Credentials →
 Create credentials → OAuth client ID → Android:
-  Package name: ${pkg:-com.wheelsclub.wheelsclub}
+  Package name: ${pkg:-com.wheelsclub.app}
   SHA-1 certificate fingerprint: <one of the SHA1 values above>
 Use the same Google Cloud project as the Web client ID the app passes as
 serverClientId. If you later publish on Google Play, also register the

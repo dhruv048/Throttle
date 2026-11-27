@@ -1,20 +1,11 @@
 import 'dart:math' as math;
 
+import 'package:flutter/material.dart' show IconData, Icons;
+
 enum RideVisibility {
   public,
   followers,
   private;
-
-  static RideVisibility fromLabel(String label) {
-    switch (label.toLowerCase()) {
-      case 'public':
-        return RideVisibility.public;
-      case 'private':
-        return RideVisibility.private;
-      default:
-        return RideVisibility.followers;
-    }
-  }
 
   String get dbValue => name;
 
@@ -84,7 +75,11 @@ class TrackPoint {
 /// trailing unknowns are left off. About a third of the size of the older
 /// list of `{lat, lng, t, elev, accuracy}` objects, which [decodeTrack]
 /// still reads.
-Map<String, dynamic> encodeTrack(List<TrackPoint> track) {
+///
+/// Without [elevation], altitudes are left out (free riders' tracks: only
+/// Pro's speed and elevation charts read them).
+Map<String, dynamic> encodeTrack(List<TrackPoint> track,
+    {bool elevation = true}) {
   DateTime? t0;
   for (final p in track) {
     final t = p.t;
@@ -100,8 +95,9 @@ Map<String, dynamic> encodeTrack(List<TrackPoint> track) {
           final dt = p.t == null || t0 == null
               ? null
               : round(p.t!.difference(t0).inMilliseconds / 1000, 10);
-          final elev =
-              p.elev != null && p.elev!.isFinite ? round(p.elev!, 10) : null;
+          final elev = elevation && p.elev != null && p.elev!.isFinite
+              ? round(p.elev!, 10)
+              : null;
           return [
             round(p.lat, 1e6),
             round(p.lng, 1e6),
@@ -170,8 +166,10 @@ class Profile {
     this.displayName,
     this.avatarUrl,
     this.city,
+    this.country,
     this.bio,
     this.onboardingCompleted = false,
+    this.proUntil,
   });
 
   final String id;
@@ -179,15 +177,29 @@ class Profile {
   final String? displayName;
   final String? avatarUrl;
   final String? city;
+
+  /// ISO 3166-1 alpha-2 ("US"): set once at onboarding, never changed.
+  final String? country;
   final String? bio;
   final bool onboardingCompleted;
 
+  /// When the rider's Throttle Pro runs out; null if they've never had it.
+  final DateTime? proUntil;
+
+  /// Has Throttle Pro now.
+  bool get isPro => proUntil != null && proUntil!.isAfter(DateTime.now());
+
+  /// What the rider is called on screen: "@username". Their name
+  /// ([displayName]) is kept in the database but not shown.
+  String? get name => username == null ? null : '@$username';
+
+  /// [name], or "Rider" for one who hasn't chosen a username yet.
+  String get shownName => name ?? 'Rider';
+
+  /// The first two letters of their username, for an avatar without a
+  /// photo.
   String get initials {
-    final raw = (displayName ?? username ?? '?').trim();
-    final parts = raw.split(RegExp(r'\s+'));
-    if (parts.length >= 2) {
-      return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
-    }
+    final raw = (username ?? '?').trim();
     return raw.substring(0, raw.length.clamp(0, 2)).toUpperCase();
   }
 
@@ -197,19 +209,33 @@ class Profile {
         displayName: json['display_name'] as String?,
         avatarUrl: json['avatar_url'] as String?,
         city: json['city'] as String?,
+        country: json['country'] as String?,
         bio: json['bio'] as String?,
         onboardingCompleted: json['onboarding_completed'] as bool? ?? false,
+        proUntil: DateTime.tryParse(json['pro_until'] as String? ?? ''),
       );
+}
 
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'username': username,
-        'display_name': displayName,
-        'avatar_url': avatarUrl,
-        'city': city,
-        'bio': bio,
-        'onboarding_completed': onboardingCompleted,
-      };
+/// What a rider drives: a motorcycle or a car. Shown as its icon wherever
+/// the vehicle appears.
+enum VehicleKind {
+  bike('bike', 'Motorcycle', Icons.two_wheeler, Icons.two_wheeler_outlined),
+  car('car', 'Car', Icons.directions_car_filled, Icons.directions_car_outlined);
+
+  const VehicleKind(this.dbValue, this.label, this.icon, this.outlinedIcon);
+
+  final String dbValue;
+
+  /// "Motorcycle", "Car".
+  final String label;
+  final IconData icon;
+  final IconData outlinedIcon;
+
+  /// "bike" or "car", as the rider would say it.
+  String get noun => this == car ? 'car' : 'motorcycle';
+
+  static VehicleKind fromDb(Object? value) =>
+      value == 'car' ? VehicleKind.car : VehicleKind.bike;
 }
 
 class BikeRecord {
@@ -224,11 +250,15 @@ class BikeRecord {
     this.riddenKm = 0,
     this.isPrimary = false,
     this.photoUrl,
+    this.kind = VehicleKind.bike,
   });
 
   final String id;
   final String userId;
   final String name;
+
+  /// A motorcycle or a car.
+  final VehicleKind kind;
   final String? make;
   final String? model;
   final int? year;
@@ -250,6 +280,7 @@ class BikeRecord {
         riddenKm: riddenKm ?? this.riddenKm,
         isPrimary: isPrimary,
         photoUrl: photoUrl,
+        kind: kind,
       );
 
   factory BikeRecord.fromJson(Map<String, dynamic> json) => BikeRecord(
@@ -263,8 +294,17 @@ class BikeRecord {
         riddenKm: (json['ridden_km'] as num?)?.toDouble() ?? 0,
         isPrimary: json['is_primary'] as bool? ?? false,
         photoUrl: json['photo_url'] as String?,
+        kind: VehicleKind.fromDb(json['kind']),
       );
 }
+
+/// The bike a ride is credited to among [bikes] (primary first): the one
+/// with [id], else the one named [name], else the primary.
+BikeRecord? creditedBike(List<BikeRecord> bikes, {String? id, String? name}) =>
+    bikes.where((b) => b.id == id).firstOrNull ??
+    bikes.where((b) => b.name == name).firstOrNull ??
+    bikes.where((b) => b.isPrimary).firstOrNull ??
+    bikes.firstOrNull;
 
 class RideRecord {
   const RideRecord({
@@ -390,6 +430,7 @@ class FeedItem {
     required this.rider,
     this.bikeName,
     this.bikePhotoUrl,
+    this.bikeKind = VehicleKind.bike,
     this.points = const [],
     this.likedByMe = false,
     this.pending = false,
@@ -397,10 +438,36 @@ class FeedItem {
     this.previewTrack = false,
   });
 
+  /// A ride saved on this phone that hasn't uploaded yet, by [rider]. Its
+  /// [ride] id is the ride's local id.
+  factory FeedItem.fromPending(PendingRide ride, Profile rider,
+          {String? bikePhotoUrl,
+          VehicleKind bikeKind = VehicleKind.bike,
+          bool pending = true}) =>
+      FeedItem(
+        ride: ride.toRecord(),
+        rider: rider,
+        bikeName: ride.bikeName.isEmpty ? null : ride.bikeName,
+        bikePhotoUrl: bikePhotoUrl,
+        bikeKind: bikeKind,
+        points: ride.points,
+        pending: pending,
+      );
+
   final RideRecord ride;
   final Profile rider;
+
+  /// It has a route to draw (two positions or more).
+  bool get hasTrack => points.length >= 2;
+
+  /// Ridden by [uid]: theirs to change. A ride still on this phone is
+  /// always the rider's own.
+  bool isBy(String? uid) => pending || (uid != null && rider.id == uid);
   final String? bikeName;
   final String? bikePhotoUrl;
+
+  /// What the ride was on: a motorcycle or a car.
+  final VehicleKind bikeKind;
   final List<TrackPoint> points;
   final bool likedByMe;
 
@@ -424,6 +491,7 @@ class FeedItem {
         rider: rider,
         bikeName: bikeName,
         bikePhotoUrl: bikePhotoUrl,
+        bikeKind: bikeKind,
         points: points,
         likedByMe: likedByMe ?? this.likedByMe,
         pending: pending,
@@ -437,6 +505,7 @@ class FeedItem {
         rider: rider,
         bikeName: bikeName,
         bikePhotoUrl: bikePhotoUrl,
+        bikeKind: bikeKind,
         points: track,
         likedByMe: likedByMe,
         pending: pending,
@@ -475,6 +544,7 @@ class FeedItem {
           : Profile(id: json['user_id'] as String),
       bikeName: bike?['name'] as String?,
       bikePhotoUrl: bike?['photo_url'] as String?,
+      bikeKind: VehicleKind.fromDb(bike?['kind']),
       points: decodeTrack(trackMap?[preview ? 'preview' : 'points']),
       likedByMe: likedByMe,
       fetchedAt: fetchedAt,
@@ -782,10 +852,50 @@ class RideFlag {
   /// Its ride is still on this phone; [rideId] is its local id.
   final bool pending;
 
+  /// For keeping on the phone (see [fromCache]).
+  Map<String, dynamic> toCache() => {
+        'ride_id': rideId,
+        'title': title,
+        'lat': lat,
+        'lng': lng,
+        'distance_km': distanceKm,
+        if (rodeAt != null) 'rode_at': rodeAt!.toIso8601String(),
+        if (place != null) 'place': place,
+        if (localId != null) 'local_id': localId,
+      };
+
+  static RideFlag fromCache(Map<String, dynamic> json) => RideFlag(
+        rideId: json['ride_id'] as String,
+        title: json['title'] as String? ?? '',
+        lat: (json['lat'] as num).toDouble(),
+        lng: (json['lng'] as num).toDouble(),
+        distanceKm: (json['distance_km'] as num?)?.toDouble() ?? 0,
+        rodeAt: DateTime.tryParse(json['rode_at'] as String? ?? ''),
+        place: json['place'] as String?,
+        localId: json['local_id'] as String?,
+      );
+
   /// A `rides` row's flag; null if it has none (no track).
   static RideFlag? fromJson(Map<String, dynamic> json) {
     final ride = RideRecord.fromJson(json);
     return fromRecord(ride);
+  }
+
+  /// The flag of a ride in a list; null if it has none (no track).
+  static RideFlag? ofItem(FeedItem item) {
+    final at = item.flag;
+    if (at == null) return null;
+    final ride = item.ride;
+    return RideFlag(
+      rideId: ride.id,
+      title: ride.title,
+      lat: at.lat,
+      lng: at.lng,
+      distanceKm: ride.distanceKm,
+      rodeAt: ride.rodeAt,
+      place: ride.endPlace,
+      localId: ride.localId,
+    );
   }
 
   static RideFlag? fromRecord(RideRecord ride, {bool pending = false}) {
@@ -800,90 +910,6 @@ class RideFlag {
       pending: pending,
       place: ride.endPlace,
       localId: ride.localId,
-    );
-  }
-}
-
-/// Totals for the Activity page, computed from the rider's own rides.
-class RideStats {
-  const RideStats({
-    required this.rides,
-    required this.km,
-    required this.elevationM,
-    required this.movingSecs,
-    required this.weeklyKm,
-    required this.monthKm,
-  });
-
-  /// Year-to-date totals.
-  final int rides;
-  final double km;
-  final double elevationM;
-  final int movingSecs;
-
-  /// Oldest → current week (weeks start Monday, local time).
-  final List<double> weeklyKm;
-
-  /// Current calendar month.
-  final double monthKm;
-
-  static const empty = RideStats(
-    rides: 0,
-    km: 0,
-    elevationM: 0,
-    movingSecs: 0,
-    weeklyKm: [0, 0, 0, 0, 0, 0, 0, 0],
-    monthKm: 0,
-  );
-
-  factory RideStats.compute(
-    Iterable<RideRecord> rides, {
-    required DateTime now,
-    int weeks = 8,
-  }) {
-    final today = DateTime(now.year, now.month, now.day);
-    final thisWeek =
-        DateTime(today.year, today.month, today.day - (today.weekday - 1));
-    final weekStarts = [
-      for (var i = weeks - 1; i >= 0; i--)
-        DateTime(thisWeek.year, thisWeek.month, thisWeek.day - 7 * i),
-    ];
-    final weekly = List<double>.filled(weeks, 0);
-    var count = 0;
-    var km = 0.0;
-    var elev = 0.0;
-    var secs = 0;
-    var month = 0.0;
-
-    for (final r in rides) {
-      final at = r.rodeAt?.toLocal();
-      if (at == null) continue;
-      if (at.year == now.year) {
-        count += 1;
-        km += r.distanceKm;
-        elev += r.elevationM;
-        secs += r.movingTimeSecs;
-        if (at.month == now.month) month += r.distanceKm;
-      }
-      for (var i = weeks - 1; i >= 0; i--) {
-        if (!at.isBefore(weekStarts[i])) {
-          if (i < weeks - 1 ||
-              at.isBefore(
-                  DateTime(thisWeek.year, thisWeek.month, thisWeek.day + 7))) {
-            weekly[i] += r.distanceKm;
-          }
-          break;
-        }
-      }
-    }
-
-    return RideStats(
-      rides: count,
-      km: km,
-      elevationM: elev,
-      movingSecs: secs,
-      weeklyKm: weekly,
-      monthKm: month,
     );
   }
 }
@@ -982,21 +1008,6 @@ class RideMedia {
 
   bool get isVideo => kind == MediaKind.video;
   bool get placed => lat != null && lng != null;
-
-  RideMedia copyWith({String? caption, double? lat, double? lng}) => RideMedia(
-        id: id,
-        rideId: rideId,
-        userId: userId,
-        kind: kind,
-        url: url,
-        storagePath: storagePath,
-        caption: caption ?? this.caption,
-        lat: lat ?? this.lat,
-        lng: lng ?? this.lng,
-        takenAt: takenAt,
-        createdAt: createdAt,
-        rideTitle: rideTitle,
-      );
 
   factory RideMedia.fromJson(Map<String, dynamic> json) => RideMedia(
         id: json['id'] as String,

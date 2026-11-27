@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/misc.dart' show Refreshable;
 import 'core.dart';
 
 /// The Shell's tabs, in bottom-nav order.
-enum AppTab { home, discover, record, activity, profile }
+enum AppTab { home, discover, record, notifications, profile }
 
 /// The tab on screen. Every tab stays alive in the Shell; this says which
 /// one is visible, so it refreshes when shown, and Record only uses GPS

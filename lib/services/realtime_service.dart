@@ -10,9 +10,9 @@ import 'data_changes.dart';
 /// changes for rides they're allowed to see.
 class RealtimeService {
   RealtimeService({
-    SupabaseClient? client,
-    DataChanges changes = const DataChanges(),
-  })  : _client = client ?? Supabase.instance.client,
+    required SupabaseClient client,
+    required DataChanges changes,
+  })  : _client = client,
         _changes = changes;
 
   final SupabaseClient _client;
@@ -73,9 +73,6 @@ class RealtimeService {
   void _onRide(PostgresChangePayload change) {
     switch (change.eventType) {
       case PostgresChangeEvent.insert:
-        final id = change.newRecord['id'] as String?;
-        if (id == null) return;
-        _changes.rideAdded(id);
         if (change.newRecord['user_id'] == _uid) _changes.rides();
       case PostgresChangeEvent.update:
         final row = change.newRecord;

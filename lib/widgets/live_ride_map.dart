@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show Uint8List;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
@@ -15,9 +16,43 @@ import 'map_tiles.dart';
 /// new fix over roughly the time until the next one is due, so it moves
 /// continuously like a navigation app. While [recording], the end of the
 /// trail is drawn up to the gliding dot, so the line grows with it.
-///
-/// [topInset]/[bottomInset] are the heights covered by overlays, so the
-/// rider's dot is kept in the middle of the part of the map you can see.
+/// A photo pinned on the map.
+class MapPhoto {
+  const MapPhoto(this.at, this.bytes);
+
+  final LatLng at;
+  final Uint8List bytes;
+}
+
+/// A photo's thumbnail in a white ring, as a map pin.
+class _PhotoPin extends StatelessWidget {
+  const _PhotoPin(this.bytes);
+
+  final Uint8List bytes;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: Colors.white,
+        boxShadow: [
+          BoxShadow(
+              color: Colors.black.withValues(alpha: 0.25),
+              blurRadius: 6,
+              offset: const Offset(0, 2)),
+        ],
+      ),
+      padding: const EdgeInsets.all(2.5),
+      child: ClipOval(
+        // Decoded small: a pin never needs the full photo.
+        child: Image.memory(bytes,
+            fit: BoxFit.cover, cacheWidth: 120, gaplessPlayback: true),
+      ),
+    );
+  }
+}
+
 class LiveRideMap extends StatefulWidget {
   const LiveRideMap({
     super.key,
@@ -25,19 +60,19 @@ class LiveRideMap extends StatefulWidget {
     this.here,
     this.accuracyM,
     this.recording = true,
-    this.topInset = 0,
-    this.bottomInset = 0,
+    this.photos = const [],
   });
 
   final List<LatLng> trail;
+
+  /// Photos taken on the ride, pinned where they were taken.
+  final List<MapPhoto> photos;
   final LatLng? here;
   final double? accuracyM;
 
   /// Whether the trail is growing (false while paused: the dot still moves,
   /// the line doesn't follow it).
   final bool recording;
-  final double topInset;
-  final double bottomInset;
 
   @override
   State<LiveRideMap> createState() => _LiveRideMapState();
@@ -89,9 +124,6 @@ class _LiveRideMapState extends State<LiveRideMap>
   /// The committed trail, cached so it isn't re-projected every frame.
   late Widget _trailLayer;
   List<LatLng> _trailBody = const [];
-
-  Offset get _centerOffset =>
-      Offset(0, (widget.topInset - widget.bottomInset) / 2);
 
   @override
   void initState() {
@@ -178,7 +210,7 @@ class _LiveRideMapState extends State<LiveRideMap>
   void _moveCamera() {
     final shown = _shown;
     if (_ready && _follow && shown != null) {
-      _map.move(shown, _map.camera.zoom, offset: _centerOffset);
+      _map.move(shown, _map.camera.zoom);
     }
   }
 
@@ -214,7 +246,7 @@ class _LiveRideMapState extends State<LiveRideMap>
     setState(() => _follow = true);
     final shown = _shown;
     if (_ready && shown != null) {
-      _map.move(shown, _zoom, offset: _centerOffset);
+      _map.move(shown, _zoom);
     }
   }
 
@@ -245,7 +277,7 @@ class _LiveRideMapState extends State<LiveRideMap>
               _ready = true;
               final shown = _shown;
               if (shown != null) {
-                _map.move(shown, _zoom, offset: _centerOffset);
+                _map.move(shown, _zoom);
               }
             },
             onPositionChanged: (_, hasGesture) {
@@ -253,13 +285,26 @@ class _LiveRideMapState extends State<LiveRideMap>
             },
           ),
           children: [
-            MapTiles.layer(),
+            // Follows the rider: the ring just outside the view too.
+            const MapTileLayer(lookAhead: true),
             // Tail outline under the trail, tail fill over it: the two
             // read as one line, with no white seam where they meet.
             if (tail != null) PolylineLayer(polylines: [_line(tail)]),
             _trailLayer,
             if (tail != null)
               PolylineLayer(polylines: [_line(tail, border: false)]),
+            if (widget.photos.isNotEmpty)
+              MarkerLayer(
+                markers: [
+                  for (final p in widget.photos)
+                    Marker(
+                      point: p.at,
+                      width: 46,
+                      height: 46,
+                      child: _PhotoPin(p.bytes),
+                    ),
+                ],
+              ),
             if (here != null && accuracy != null && accuracy > 0)
               CircleLayer(
                 circles: [
@@ -286,23 +331,16 @@ class _LiveRideMapState extends State<LiveRideMap>
               ),
           ],
         ),
-        // Required by the OpenStreetMap tile licence.
-        Positioned(
-          left: 6,
-          bottom: widget.bottomInset + 4,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-            color: Colors.white.withValues(alpha: 0.75),
-            child: const Text(
-              '© OpenStreetMap',
-              style: TextStyle(fontSize: 9, color: Color(0xFF555555)),
-            ),
+        Positioned.fill(
+          child: OsmAttribution(
+            alignment: Alignment.bottomLeft,
+            margin: const EdgeInsets.only(left: 6, bottom: 4),
           ),
         ),
         if (!_follow && here != null)
           Positioned(
             right: 12,
-            bottom: widget.bottomInset + 12,
+            bottom: 12,
             child: FloatingActionButton.small(
               heroTag: 'recenter',
               tooltip: 'Follow my location',

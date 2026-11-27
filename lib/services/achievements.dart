@@ -227,24 +227,23 @@ class RideAchievements {
   }
 }
 
-/// "1st", "2nd", "3rd", "11th", "22nd".
-String ordinal(int n) {
-  final teens = n % 100 >= 11 && n % 100 <= 13;
-  final suffix = teens
-      ? 'th'
-      : switch (n % 10) { 1 => 'st', 2 => 'nd', 3 => 'rd', _ => 'th' };
-  return '$n$suffix';
-}
-
 /// A rider on the leaderboard: who they are and what they've done.
 class RiderStanding {
-  const RiderStanding(this.rider, this.totals);
+  const RiderStanding(this.rider, this.totals, {this.vehicle});
 
   final Profile rider;
   final RiderTotals totals;
 
-  factory RiderStanding.fromJson(Map<String, dynamic> json) =>
-      RiderStanding(Profile.fromJson(json), RiderTotals.fromJson(json));
+  /// What they drive (their primary vehicle); null if unknown.
+  final VehicleKind? vehicle;
+
+  factory RiderStanding.fromJson(Map<String, dynamic> json) => RiderStanding(
+        Profile.fromJson(json),
+        RiderTotals.fromJson(json),
+        vehicle: json['vehicle'] == null
+            ? null
+            : VehicleKind.fromDb(json['vehicle']),
+      );
 
   List<RideBadge> get badges => RideBadge.earned(totals);
 }

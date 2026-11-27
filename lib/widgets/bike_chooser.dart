@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../theme.dart';
+import 'bike_photo.dart';
 import 'skeleton.dart';
 import 'ui.dart';
 import '../units.dart';
@@ -26,15 +27,18 @@ class BikeChooser extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return BikeGrid(
-      loading: loading,
-      bikes: bikes,
-      tile: (bike) => BikeTile(
-        bike: bike,
-        selected: bike.id == selectedId,
-        onTap: () => onSelect(bike),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: BikeGrid(
+        loading: loading,
+        bikes: bikes,
+        tile: (bike) => BikeTile(
+          bike: bike,
+          selected: bike.id == selectedId,
+          onTap: () => onSelect(bike),
+        ),
+        onAdd: onAdd,
       ),
-      onAdd: onAdd,
     );
   }
 }
@@ -47,19 +51,24 @@ class BikeGrid extends StatelessWidget {
     required this.bikes,
     required this.tile,
     this.onAdd,
-    this.addLabel = 'Add bike',
     this.loading = false,
-    this.padding = const EdgeInsets.symmetric(horizontal: 20),
   });
+
+  /// Two placeholder cells, while the bikes load.
+  const BikeGrid.loading({super.key})
+      : bikes = const [],
+        tile = _none,
+        onAdd = null,
+        loading = true;
+
+  static Widget _none(BikeRecord _) => const SizedBox.shrink();
 
   final List<BikeRecord> bikes;
   final Widget Function(BikeRecord bike) tile;
   final VoidCallback? onAdd;
-  final String addLabel;
 
   /// Shows two placeholder cells instead of [bikes].
   final bool loading;
-  final EdgeInsetsGeometry padding;
 
   static const _gap = 12.0;
 
@@ -69,32 +78,29 @@ class BikeGrid extends StatelessWidget {
         ? const [BikeTile.skeleton(), BikeTile.skeleton()]
         : [
             for (final bike in bikes) tile(bike),
-            if (onAdd != null) _AddBikeTile(label: addLabel, onTap: onAdd!),
+            if (onAdd != null) _AddBikeTile(onTap: onAdd!),
           ];
-    return Padding(
-      padding: padding,
-      child: Column(
-        children: [
-          for (var i = 0; i < cells.length; i += 2)
-            Padding(
-              padding: EdgeInsets.only(top: i == 0 ? 0 : _gap),
-              child: IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: cells[i]),
-                    const SizedBox(width: _gap),
-                    Expanded(
-                      child: i + 1 < cells.length
-                          ? cells[i + 1]
-                          : const SizedBox.shrink(),
-                    ),
-                  ],
-                ),
+    return Column(
+      children: [
+        for (var i = 0; i < cells.length; i += 2)
+          Padding(
+            padding: EdgeInsets.only(top: i == 0 ? 0 : _gap),
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: cells[i]),
+                  const SizedBox(width: _gap),
+                  Expanded(
+                    child: i + 1 < cells.length
+                        ? cells[i + 1]
+                        : const SizedBox.shrink(),
+                  ),
+                ],
               ),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 }
@@ -106,17 +112,24 @@ class BikeTile extends StatelessWidget {
     required BikeRecord this.bike,
     this.selected = false,
     this.onTap,
-    this.subtitle,
-    this.badge,
+  })  : inGarage = false,
+        editable = false;
+
+  /// A bike in a rider's garage: "Primary" on its photo, the km ridden on
+  /// it and its year under its name. [editable] shows a pencil.
+  const BikeTile.inGarage({
+    super.key,
+    required BikeRecord this.bike,
+    this.onTap,
     this.editable = false,
-  });
+  })  : selected = false,
+        inGarage = true;
 
   const BikeTile.skeleton({super.key})
       : bike = null,
         selected = false,
         onTap = null,
-        subtitle = null,
-        badge = null,
+        inGarage = false,
         editable = false;
 
   /// Null for a loading placeholder.
@@ -126,11 +139,7 @@ class BikeTile extends StatelessWidget {
   final bool selected;
   final VoidCallback? onTap;
 
-  /// The line under the name; km ridden (and "Primary") by default.
-  final String? subtitle;
-
-  /// A label on the photo's corner, e.g. "Primary".
-  final String? badge;
+  final bool inGarage;
 
   /// Shows a pencil: tapping edits the bike.
   final bool editable;
@@ -139,6 +148,16 @@ class BikeTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final bike = this.bike;
     if (bike == null) return _skeleton();
+    final badge = inGarage && bike.isPrimary ? 'Primary' : null;
+    final subtitle = inGarage
+        ? [
+            '${context.units.totalText(bike.riddenKm)} ridden',
+            if (bike.year != null) '${bike.year}',
+          ]
+        : [
+            context.units.totalText(bike.riddenKm),
+            if (bike.isPrimary) 'Primary',
+          ];
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
@@ -146,10 +165,6 @@ class BikeTile extends StatelessWidget {
         decoration: BoxDecoration(
           color: AppColors.card,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: selected ? AppColors.primary : AppColors.border,
-            width: selected ? 2.5 : 1,
-          ),
           boxShadow: [
             BoxShadow(
               color: Colors.black.withValues(alpha: selected ? 0.10 : 0.04),
@@ -158,18 +173,28 @@ class BikeTile extends StatelessWidget {
             ),
           ],
         ),
+        // Drawn over the card, so picking a bike doesn't shift its contents.
+        foregroundDecoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: selected ? AppColors.primary : AppColors.border,
+            width: selected ? 2.5 : 1,
+          ),
+        ),
         clipBehavior: Clip.antiAlias,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             AspectRatio(
-              aspectRatio: 4 / 3,
+              aspectRatio: BikePhoto.aspectRatio,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
                   bike.photoUrl != null
-                      ? NetworkPhoto(bike.photoUrl!, fallback: _placeholder())
-                      : _placeholder(),
+                      ? BikePhoto(
+                          url: bike.photoUrl!,
+                          fallback: _placeholder(bike.kind))
+                      : _placeholder(bike.kind),
                   if (badge != null)
                     Positioned(
                       top: 8,
@@ -181,7 +206,7 @@ class BikeTile extends StatelessWidget {
                           color: AppColors.primary,
                           borderRadius: BorderRadius.circular(999),
                         ),
-                        child: Text(badge!.toUpperCase(),
+                        child: Text(badge.toUpperCase(),
                             style: labelMono(
                                 size: 9, color: AppColors.primaryForeground)),
                       ),
@@ -208,19 +233,24 @@ class BikeTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    bike.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: displayStyle(size: 17),
+                  Row(
+                    children: [
+                      Icon(bike.kind.icon,
+                          size: 15, color: AppColors.mutedForeground),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          bike.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: displayStyle(size: 17),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    subtitle ??
-                        [
-                          context.units.totalText(bike.riddenKm),
-                          if (bike.isPrimary) 'Primary',
-                        ].join(' · '),
+                    subtitle.join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: monoStyle(size: 11, tracking: 0),
@@ -242,11 +272,10 @@ class BikeTile extends StatelessWidget {
         child: Icon(icon, size: 14, color: iconColor),
       );
 
-  static Widget _placeholder() => const ColoredBox(
+  static Widget _placeholder(VehicleKind kind) => ColoredBox(
         color: AppColors.panel,
         child: Center(
-          child: Icon(Icons.two_wheeler,
-              size: 40, color: AppColors.mutedForeground),
+          child: Icon(kind.icon, size: 40, color: AppColors.mutedForeground),
         ),
       );
 
@@ -262,7 +291,9 @@ class BikeTile extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            AspectRatio(aspectRatio: 4 / 3, child: SkeletonBox(radius: 0)),
+            AspectRatio(
+                aspectRatio: BikePhoto.aspectRatio,
+                child: SkeletonBox(radius: 0)),
             Padding(
               padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
               child: SkeletonBox(width: 110, height: 15),
@@ -279,9 +310,8 @@ class BikeTile extends StatelessWidget {
 }
 
 class _AddBikeTile extends StatelessWidget {
-  const _AddBikeTile({required this.label, required this.onTap});
+  const _AddBikeTile({required this.onTap});
 
-  final String label;
   final VoidCallback onTap;
 
   @override
@@ -301,7 +331,7 @@ class _AddBikeTile extends StatelessWidget {
               children: [
                 const Icon(Icons.add, color: AppColors.mutedForeground),
                 const SizedBox(height: 6),
-                LabelMono(label),
+                const LabelMono('Add bike'),
               ],
             ),
           ),

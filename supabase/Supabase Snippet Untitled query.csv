@@ -1,0 +1,1028 @@
+section,object,details
+01 columns,admins.created_at,timestamp with time zone NOT NULL DEFAULT now()
+01 columns,admins.role,text NOT NULL DEFAULT 'admin'::text
+01 columns,admins.user_id,uuid NOT NULL
+01 columns,bikes.created_at,timestamp with time zone NOT NULL DEFAULT now()
+01 columns,bikes.id,uuid NOT NULL DEFAULT gen_random_uuid()
+01 columns,bikes.is_primary,boolean NOT NULL DEFAULT false
+01 columns,bikes.make,text
+01 columns,bikes.model,text
+01 columns,bikes.name,text NOT NULL
+01 columns,bikes.odometer_km,numeric NOT NULL DEFAULT 0
+01 columns,bikes.photo_url,text
+01 columns,bikes.ridden_km,numeric NOT NULL DEFAULT 0
+01 columns,bikes.updated_at,timestamp with time zone NOT NULL DEFAULT now()
+01 columns,bikes.user_id,uuid NOT NULL
+01 columns,bikes.year,integer
+01 columns,comments.body,text NOT NULL
+01 columns,comments.created_at,timestamp with time zone NOT NULL DEFAULT now()
+01 columns,comments.id,uuid NOT NULL DEFAULT gen_random_uuid()
+01 columns,comments.ride_id,uuid NOT NULL
+01 columns,comments.updated_at,timestamp with time zone NOT NULL DEFAULT now()
+01 columns,comments.user_id,uuid NOT NULL
+01 columns,follows.created_at,timestamp with time zone NOT NULL DEFAULT now()
+01 columns,follows.follower_id,uuid NOT NULL
+01 columns,follows.following_id,uuid NOT NULL
+01 columns,kudos.created_at,timestamp with time zone NOT NULL DEFAULT now()
+01 columns,kudos.id,uuid NOT NULL DEFAULT gen_random_uuid()
+01 columns,kudos.ride_id,uuid NOT NULL
+01 columns,kudos.user_id,uuid NOT NULL
+01 columns,notifications.actor_id,uuid NOT NULL
+01 columns,notifications.created_at,timestamp with time zone NOT NULL DEFAULT now()
+01 columns,notifications.id,uuid NOT NULL DEFAULT gen_random_uuid()
+01 columns,notifications.kind,notification_kind NOT NULL
+01 columns,notifications.read_at,timestamp with time zone
+01 columns,notifications.ride_id,uuid
+01 columns,notifications.user_id,uuid NOT NULL
+01 columns,pre_enrollments.admin_note,text
+01 columns,pre_enrollments.amount_cents,integer
+01 columns,pre_enrollments.bike,text
+01 columns,pre_enrollments.created_at,timestamp with time zone NOT NULL DEFAULT now()
+01 columns,pre_enrollments.currency,text
+01 columns,pre_enrollments.email,text NOT NULL
+01 columns,pre_enrollments.id,uuid NOT NULL DEFAULT gen_random_uuid()
+01 columns,pre_enrollments.paid_at,timestamp with time zone
+01 columns,pre_enrollments.plan,text NOT NULL DEFAULT 'pre_register'::text
+01 columns,pre_enrollments.refunded_at,timestamp with time zone
+01 columns,pre_enrollments.source,jsonb NOT NULL DEFAULT '{}'::jsonb
+01 columns,pre_enrollments.status,pre_enrollment_status NOT NULL DEFAULT 'pending'::pre_enrollment_status
+01 columns,pre_enrollments.stripe_checkout_session_id,text
+01 columns,pre_enrollments.stripe_customer_id,text
+01 columns,pre_enrollments.stripe_payment_intent_id,text
+01 columns,pre_enrollments.updated_at,timestamp with time zone NOT NULL DEFAULT now()
+01 columns,pre_enrollments.user_id,uuid
+01 columns,pre_enrollments.username,text
+01 columns,pre_enrollments.username_released_at,timestamp with time zone
+01 columns,pre_enrollments.username_requested,text
+01 columns,profiles.avatar_url,text
+01 columns,profiles.bio,text
+01 columns,profiles.city,text
+01 columns,profiles.created_at,timestamp with time zone NOT NULL DEFAULT now()
+01 columns,profiles.display_name,text
+01 columns,profiles.id,uuid NOT NULL
+01 columns,profiles.onboarding_completed,boolean NOT NULL DEFAULT false
+01 columns,profiles.updated_at,timestamp with time zone NOT NULL DEFAULT now()
+01 columns,profiles.username,text
+01 columns,ride_media.caption,text
+01 columns,ride_media.created_at,timestamp with time zone NOT NULL DEFAULT now()
+01 columns,ride_media.id,uuid NOT NULL DEFAULT gen_random_uuid()
+01 columns,ride_media.kind,ride_media_kind NOT NULL
+01 columns,ride_media.lat,double precision
+01 columns,ride_media.lng,double precision
+01 columns,ride_media.ride_id,uuid NOT NULL
+01 columns,ride_media.storage_path,text NOT NULL
+01 columns,ride_media.taken_at,timestamp with time zone
+01 columns,ride_media.url,text NOT NULL
+01 columns,ride_media.user_id,uuid NOT NULL
+01 columns,ride_tracks.created_at,timestamp with time zone NOT NULL DEFAULT now()
+01 columns,ride_tracks.id,uuid NOT NULL DEFAULT gen_random_uuid()
+01 columns,ride_tracks.points,jsonb NOT NULL DEFAULT '[]'::jsonb
+01 columns,ride_tracks.preview,jsonb
+01 columns,ride_tracks.ride_id,uuid NOT NULL
+01 columns,rides.avg_speed_kmh,numeric NOT NULL DEFAULT 0
+01 columns,rides.bike_id,uuid
+01 columns,rides.card_image_url,text
+01 columns,rides.comments_count,integer NOT NULL DEFAULT 0
+01 columns,rides.created_at,timestamp with time zone NOT NULL DEFAULT now()
+01 columns,rides.distance_km,numeric NOT NULL DEFAULT 0
+01 columns,rides.elevation_m,numeric NOT NULL DEFAULT 0
+01 columns,rides.end_place,text
+01 columns,rides.ended_at,timestamp with time zone
+01 columns,rides.flag_lat,double precision
+01 columns,rides.flag_lng,double precision
+01 columns,rides.id,uuid NOT NULL DEFAULT gen_random_uuid()
+01 columns,rides.journal,text
+01 columns,rides.kudos_count,integer NOT NULL DEFAULT 0
+01 columns,rides.local_id,text
+01 columns,rides.max_speed_kmh,numeric NOT NULL DEFAULT 0
+01 columns,rides.moving_time_secs,integer NOT NULL DEFAULT 0
+01 columns,rides.start_place,text
+01 columns,rides.started_at,timestamp with time zone
+01 columns,rides.title,text NOT NULL DEFAULT 'Ride'::text
+01 columns,rides.updated_at,timestamp with time zone NOT NULL DEFAULT now()
+01 columns,rides.user_id,uuid NOT NULL
+01 columns,rides.visibility,ride_visibility NOT NULL DEFAULT 'followers'::ride_visibility
+02 rls on/off,admins,RLS ON
+02 rls on/off,bikes,RLS ON
+02 rls on/off,comments,RLS ON
+02 rls on/off,follows,RLS ON
+02 rls on/off,kudos,RLS ON
+02 rls on/off,notifications,RLS ON
+02 rls on/off,pre_enrollments,RLS ON
+02 rls on/off,profiles,RLS ON
+02 rls on/off,ride_media,RLS ON
+02 rls on/off,ride_tracks,RLS ON
+02 rls on/off,rides,RLS ON
+03 policies,public.admins : admins read admins,SELECT to authenticated USING (((user_id = auth.uid()) OR is_admin()))
+03 policies,public.bikes : bikes_delete_own,DELETE to authenticated USING ((user_id = auth.uid()))
+03 policies,public.bikes : bikes_insert_own,INSERT to authenticated WITH CHECK ((user_id = auth.uid()))
+03 policies,public.bikes : bikes_select_visible,"SELECT to anon,authenticated USING (true)"
+03 policies,public.bikes : bikes_update_own,UPDATE to authenticated USING ((user_id = auth.uid())) WITH CHECK ((user_id = auth.uid()))
+03 policies,public.comments : comments_delete_own,DELETE to authenticated USING ((user_id = auth.uid()))
+03 policies,public.comments : comments_insert_own,"INSERT to authenticated WITH CHECK (((user_id = auth.uid()) AND (EXISTS ( SELECT 1
+   FROM rides r
+  WHERE ((r.id = comments.ride_id) AND can_view_ride(r.*))))))"
+03 policies,public.comments : comments_select_visible,"SELECT to anon,authenticated USING ((EXISTS ( SELECT 1
+   FROM rides r
+  WHERE ((r.id = comments.ride_id) AND can_view_ride(r.*)))))"
+03 policies,public.comments : comments_update_own,UPDATE to authenticated USING ((user_id = auth.uid())) WITH CHECK ((user_id = auth.uid()))
+03 policies,public.follows : follows_delete_own,DELETE to authenticated USING ((follower_id = auth.uid()))
+03 policies,public.follows : follows_insert_own,INSERT to authenticated WITH CHECK ((follower_id = auth.uid()))
+03 policies,public.follows : follows_select_all,"SELECT to anon,authenticated USING (true)"
+03 policies,public.kudos : kudos_delete_own,DELETE to authenticated USING ((user_id = auth.uid()))
+03 policies,public.kudos : kudos_insert_own,"INSERT to authenticated WITH CHECK (((user_id = auth.uid()) AND (EXISTS ( SELECT 1
+   FROM rides r
+  WHERE ((r.id = kudos.ride_id) AND can_view_ride(r.*))))))"
+03 policies,public.kudos : kudos_select_visible,"SELECT to anon,authenticated USING ((EXISTS ( SELECT 1
+   FROM rides r
+  WHERE ((r.id = kudos.ride_id) AND can_view_ride(r.*)))))"
+03 policies,public.notifications : notifications_delete_own,DELETE to authenticated USING ((user_id = auth.uid()))
+03 policies,public.notifications : notifications_select_own,SELECT to authenticated USING ((user_id = auth.uid()))
+03 policies,public.notifications : notifications_update_own,UPDATE to authenticated USING ((user_id = auth.uid())) WITH CHECK ((user_id = auth.uid()))
+03 policies,public.pre_enrollments : admins update pre-enrollments,UPDATE to authenticated USING (is_admin('admin'::text)) WITH CHECK (is_admin('admin'::text))
+03 policies,public.pre_enrollments : riders read own pre-enrollment,SELECT to authenticated USING (((user_id = auth.uid()) OR is_admin()))
+03 policies,public.profiles : profiles_insert_own,INSERT to authenticated WITH CHECK ((id = auth.uid()))
+03 policies,public.profiles : profiles_select_all,"SELECT to anon,authenticated USING (true)"
+03 policies,public.profiles : profiles_update_own,UPDATE to authenticated USING ((id = auth.uid())) WITH CHECK ((id = auth.uid()))
+03 policies,public.ride_media : ride_media_delete_own,DELETE to authenticated USING ((user_id = auth.uid()))
+03 policies,public.ride_media : ride_media_insert_own,"INSERT to authenticated WITH CHECK (((user_id = auth.uid()) AND (EXISTS ( SELECT 1
+   FROM rides r
+  WHERE ((r.id = ride_media.ride_id) AND (r.user_id = auth.uid()))))))"
+03 policies,public.ride_media : ride_media_select_visible,"SELECT to anon,authenticated USING ((EXISTS ( SELECT 1
+   FROM rides r
+  WHERE ((r.id = ride_media.ride_id) AND can_view_ride(r.*)))))"
+03 policies,public.ride_media : ride_media_update_own,UPDATE to authenticated USING ((user_id = auth.uid())) WITH CHECK ((user_id = auth.uid()))
+03 policies,public.ride_tracks : ride_tracks_delete_own,"DELETE to authenticated USING ((EXISTS ( SELECT 1
+   FROM rides r
+  WHERE ((r.id = ride_tracks.ride_id) AND (r.user_id = auth.uid())))))"
+03 policies,public.ride_tracks : ride_tracks_insert_own,"INSERT to authenticated WITH CHECK ((EXISTS ( SELECT 1
+   FROM rides r
+  WHERE ((r.id = ride_tracks.ride_id) AND (r.user_id = auth.uid())))))"
+03 policies,public.ride_tracks : ride_tracks_select_visible,"SELECT to anon,authenticated USING ((EXISTS ( SELECT 1
+   FROM rides r
+  WHERE ((r.id = ride_tracks.ride_id) AND can_view_ride(r.*)))))"
+03 policies,public.ride_tracks : ride_tracks_update_own,"UPDATE to authenticated USING ((EXISTS ( SELECT 1
+   FROM rides r
+  WHERE ((r.id = ride_tracks.ride_id) AND (r.user_id = auth.uid()))))) WITH CHECK ((EXISTS ( SELECT 1
+   FROM rides r
+  WHERE ((r.id = ride_tracks.ride_id) AND (r.user_id = auth.uid())))))"
+03 policies,public.rides : rides_delete_own,DELETE to authenticated USING ((user_id = auth.uid()))
+03 policies,public.rides : rides_insert_own,INSERT to authenticated WITH CHECK ((user_id = auth.uid()))
+03 policies,public.rides : rides_select_visible,"SELECT to anon,authenticated USING (can_view_ride(rides.*))"
+03 policies,public.rides : rides_update_own,UPDATE to authenticated USING ((user_id = auth.uid())) WITH CHECK ((user_id = auth.uid()))
+03 policies,storage.objects : bike_photos_delete_own,DELETE to authenticated USING (((bucket_id = 'bike-photos'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text)))
+03 policies,storage.objects : bike_photos_insert_own,INSERT to authenticated WITH CHECK (((bucket_id = 'bike-photos'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text)))
+03 policies,storage.objects : bike_photos_select_own,SELECT to authenticated USING (((bucket_id = 'bike-photos'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text)))
+03 policies,storage.objects : bike_photos_update_own,UPDATE to authenticated USING (((bucket_id = 'bike-photos'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text))) WITH CHECK (((bucket_id = 'bike-photos'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text)))
+03 policies,storage.objects : ride_cards_delete_own,DELETE to authenticated USING (((bucket_id = 'ride-cards'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text)))
+03 policies,storage.objects : ride_cards_insert_own,INSERT to authenticated WITH CHECK (((bucket_id = 'ride-cards'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text)))
+03 policies,storage.objects : ride_cards_select_own,SELECT to authenticated USING (((bucket_id = 'ride-cards'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text)))
+03 policies,storage.objects : ride_cards_update_own,UPDATE to authenticated USING (((bucket_id = 'ride-cards'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text))) WITH CHECK (((bucket_id = 'ride-cards'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text)))
+03 policies,storage.objects : ride_media_files_delete_own,DELETE to authenticated USING (((bucket_id = 'ride-media'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text)))
+03 policies,storage.objects : ride_media_files_insert_own,INSERT to authenticated WITH CHECK (((bucket_id = 'ride-media'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text)))
+03 policies,storage.objects : ride_media_files_select_own,SELECT to authenticated USING (((bucket_id = 'ride-media'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text)))
+03 policies,storage.objects : ride_media_files_update_own,UPDATE to authenticated USING (((bucket_id = 'ride-media'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text))) WITH CHECK (((bucket_id = 'ride-media'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text)))
+04 constraints,admins : admins_pkey,PRIMARY KEY (user_id)
+04 constraints,admins : admins_role_check,"CHECK ((role = ANY (ARRAY['admin'::text, 'viewer'::text])))"
+04 constraints,admins : admins_user_id_fkey,FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+04 constraints,bikes : bikes_pkey,PRIMARY KEY (id)
+04 constraints,bikes : bikes_user_id_fkey,FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+04 constraints,comments : comments_body_len,CHECK (((char_length(body) >= 1) AND (char_length(body) <= 2000)))
+04 constraints,comments : comments_pkey,PRIMARY KEY (id)
+04 constraints,comments : comments_ride_id_fkey,FOREIGN KEY (ride_id) REFERENCES rides(id) ON DELETE CASCADE
+04 constraints,comments : comments_user_id_fkey,FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+04 constraints,follows : follows_follower_id_fkey,FOREIGN KEY (follower_id) REFERENCES profiles(id) ON DELETE CASCADE
+04 constraints,follows : follows_following_id_fkey,FOREIGN KEY (following_id) REFERENCES profiles(id) ON DELETE CASCADE
+04 constraints,follows : follows_no_self,CHECK ((follower_id <> following_id))
+04 constraints,follows : follows_pkey,"PRIMARY KEY (follower_id, following_id)"
+04 constraints,kudos : kudos_pkey,PRIMARY KEY (id)
+04 constraints,kudos : kudos_ride_id_fkey,FOREIGN KEY (ride_id) REFERENCES rides(id) ON DELETE CASCADE
+04 constraints,kudos : kudos_ride_id_user_id_key,"UNIQUE (ride_id, user_id)"
+04 constraints,kudos : kudos_user_id_fkey,FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+04 constraints,notifications : notifications_actor_id_fkey,FOREIGN KEY (actor_id) REFERENCES profiles(id) ON DELETE CASCADE
+04 constraints,notifications : notifications_pkey,PRIMARY KEY (id)
+04 constraints,notifications : notifications_ride_id_fkey,FOREIGN KEY (ride_id) REFERENCES rides(id) ON DELETE CASCADE
+04 constraints,notifications : notifications_user_id_fkey,FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+04 constraints,pre_enrollments : pre_enrollments_bike_len,CHECK (((bike IS NULL) OR (char_length(bike) <= 80)))
+04 constraints,pre_enrollments : pre_enrollments_email_format,CHECK (((email = lower(email)) AND ((char_length(email) >= 3) AND (char_length(email) <= 254)) AND (email ~~ '%_@_%'::text)))
+04 constraints,pre_enrollments : pre_enrollments_pkey,PRIMARY KEY (id)
+04 constraints,pre_enrollments : pre_enrollments_stripe_checkout_session_id_key,UNIQUE (stripe_checkout_session_id)
+04 constraints,pre_enrollments : pre_enrollments_user_id_fkey,FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE SET NULL
+04 constraints,pre_enrollments : pre_enrollments_username_format,CHECK (((username IS NULL) OR (((char_length(username) >= 3) AND (char_length(username) <= 24)) AND (username ~ '^[a-z0-9_]+$'::text))))
+04 constraints,profiles : profiles_id_fkey,FOREIGN KEY (id) REFERENCES auth.users(id) ON DELETE CASCADE
+04 constraints,profiles : profiles_pkey,PRIMARY KEY (id)
+04 constraints,profiles : profiles_username_key,UNIQUE (username)
+04 constraints,profiles : username_format,CHECK (((username IS NULL) OR (((char_length(username) >= 3) AND (char_length(username) <= 24)) AND (username ~ '^[a-z0-9_]+$'::text))))
+04 constraints,ride_media : ride_media_caption_len,CHECK ((char_length(caption) <= 500))
+04 constraints,ride_media : ride_media_pkey,PRIMARY KEY (id)
+04 constraints,ride_media : ride_media_ride_id_fkey,FOREIGN KEY (ride_id) REFERENCES rides(id) ON DELETE CASCADE
+04 constraints,ride_media : ride_media_user_id_fkey,FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+04 constraints,ride_tracks : ride_tracks_pkey,PRIMARY KEY (id)
+04 constraints,ride_tracks : ride_tracks_ride_id_fkey,FOREIGN KEY (ride_id) REFERENCES rides(id) ON DELETE CASCADE
+04 constraints,ride_tracks : ride_tracks_ride_id_key,UNIQUE (ride_id)
+04 constraints,rides : rides_bike_id_fkey,FOREIGN KEY (bike_id) REFERENCES bikes(id) ON DELETE SET NULL
+04 constraints,rides : rides_journal_len,CHECK ((char_length(journal) <= 5000))
+04 constraints,rides : rides_pkey,PRIMARY KEY (id)
+04 constraints,rides : rides_user_id_fkey,FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+05 indexes,admins : admins_pkey,CREATE UNIQUE INDEX admins_pkey ON public.admins USING btree (user_id)
+05 indexes,bikes : bikes_pkey,CREATE UNIQUE INDEX bikes_pkey ON public.bikes USING btree (id)
+05 indexes,bikes : bikes_user_id_idx,CREATE INDEX bikes_user_id_idx ON public.bikes USING btree (user_id)
+05 indexes,comments : comments_pkey,CREATE UNIQUE INDEX comments_pkey ON public.comments USING btree (id)
+05 indexes,comments : comments_ride_id_idx,CREATE INDEX comments_ride_id_idx ON public.comments USING btree (ride_id)
+05 indexes,follows : follows_following_id_idx,CREATE INDEX follows_following_id_idx ON public.follows USING btree (following_id)
+05 indexes,follows : follows_pkey,"CREATE UNIQUE INDEX follows_pkey ON public.follows USING btree (follower_id, following_id)"
+05 indexes,kudos : kudos_pkey,CREATE UNIQUE INDEX kudos_pkey ON public.kudos USING btree (id)
+05 indexes,kudos : kudos_ride_id_idx,CREATE INDEX kudos_ride_id_idx ON public.kudos USING btree (ride_id)
+05 indexes,kudos : kudos_ride_id_user_id_key,"CREATE UNIQUE INDEX kudos_ride_id_user_id_key ON public.kudos USING btree (ride_id, user_id)"
+05 indexes,notifications : notifications_once_uidx,"CREATE UNIQUE INDEX notifications_once_uidx ON public.notifications USING btree (user_id, actor_id, kind, ride_id) NULLS NOT DISTINCT"
+05 indexes,notifications : notifications_pkey,CREATE UNIQUE INDEX notifications_pkey ON public.notifications USING btree (id)
+05 indexes,notifications : notifications_user_created_idx,"CREATE INDEX notifications_user_created_idx ON public.notifications USING btree (user_id, created_at DESC)"
+05 indexes,pre_enrollments : pre_enrollments_email_idx,CREATE INDEX pre_enrollments_email_idx ON public.pre_enrollments USING btree (email)
+05 indexes,pre_enrollments : pre_enrollments_payment_intent_idx,CREATE INDEX pre_enrollments_payment_intent_idx ON public.pre_enrollments USING btree (stripe_payment_intent_id) WHERE (stripe_payment_intent_id IS NOT NULL)
+05 indexes,pre_enrollments : pre_enrollments_pkey,CREATE UNIQUE INDEX pre_enrollments_pkey ON public.pre_enrollments USING btree (id)
+05 indexes,pre_enrollments : pre_enrollments_status_created_idx,"CREATE INDEX pre_enrollments_status_created_idx ON public.pre_enrollments USING btree (status, created_at DESC)"
+05 indexes,pre_enrollments : pre_enrollments_stripe_checkout_session_id_key,CREATE UNIQUE INDEX pre_enrollments_stripe_checkout_session_id_key ON public.pre_enrollments USING btree (stripe_checkout_session_id)
+05 indexes,pre_enrollments : pre_enrollments_user_id_idx,CREATE INDEX pre_enrollments_user_id_idx ON public.pre_enrollments USING btree (user_id) WHERE (user_id IS NOT NULL)
+05 indexes,pre_enrollments : pre_enrollments_username_held_uidx,CREATE UNIQUE INDEX pre_enrollments_username_held_uidx ON public.pre_enrollments USING btree (username) WHERE ((username IS NOT NULL) AND (status = 'paid'::pre_enrollment_status) AND (username_released_at IS NULL))
+05 indexes,profiles : profiles_pkey,CREATE UNIQUE INDEX profiles_pkey ON public.profiles USING btree (id)
+05 indexes,profiles : profiles_username_key,CREATE UNIQUE INDEX profiles_username_key ON public.profiles USING btree (username)
+05 indexes,ride_media : ride_media_pkey,CREATE UNIQUE INDEX ride_media_pkey ON public.ride_media USING btree (id)
+05 indexes,ride_media : ride_media_ride_id_idx,CREATE INDEX ride_media_ride_id_idx ON public.ride_media USING btree (ride_id)
+05 indexes,ride_media : ride_media_storage_path_key,CREATE UNIQUE INDEX ride_media_storage_path_key ON public.ride_media USING btree (storage_path)
+05 indexes,ride_tracks : ride_tracks_pkey,CREATE UNIQUE INDEX ride_tracks_pkey ON public.ride_tracks USING btree (id)
+05 indexes,ride_tracks : ride_tracks_ride_id_key,CREATE UNIQUE INDEX ride_tracks_ride_id_key ON public.ride_tracks USING btree (ride_id)
+05 indexes,rides : rides_created_at_idx,CREATE INDEX rides_created_at_idx ON public.rides USING btree (created_at DESC)
+05 indexes,rides : rides_pkey,CREATE UNIQUE INDEX rides_pkey ON public.rides USING btree (id)
+05 indexes,rides : rides_user_id_flag_idx,CREATE INDEX rides_user_id_flag_idx ON public.rides USING btree (user_id) WHERE (flag_lat IS NOT NULL)
+05 indexes,rides : rides_user_id_idx,CREATE INDEX rides_user_id_idx ON public.rides USING btree (user_id)
+05 indexes,rides : rides_user_local_id_uidx,"CREATE UNIQUE INDEX rides_user_local_id_uidx ON public.rides USING btree (user_id, local_id) WHERE (local_id IS NOT NULL)"
+05 indexes,rides : rides_visibility_created_at_idx,"CREATE INDEX rides_visibility_created_at_idx ON public.rides USING btree (visibility, created_at DESC)"
+07 functions,apply_reserved_username(),"[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.apply_reserved_username()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+begin
+  if new.status = 'paid' and new.username is not null and new.user_id is not null
+     and (tg_op = 'INSERT' or old.status is distinct from 'paid' or old.user_id is distinct from new.user_id) then
+    update public.profiles pr
+    set username = new.username
+    where pr.id = new.user_id
+      and pr.onboarding_completed = false
+      and pr.username is distinct from new.username
+      and not exists (select 1 from public.profiles o where o.username = new.username and o.id <> new.user_id);
+  end if;
+  return new;
+end;
+$function$
+"
+07 functions,bump_bike_ridden_km(),"[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.bump_bike_ridden_km()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+begin
+  if tg_op in ('UPDATE', 'DELETE') and old.bike_id is not null then
+    update public.bikes
+    set ridden_km = greatest(ridden_km - old.distance_km, 0),
+        odometer_km = greatest(odometer_km - old.distance_km, 0)
+    where id = old.bike_id and user_id = old.user_id;
+  end if;
+  if tg_op in ('INSERT', 'UPDATE') and new.bike_id is not null then
+    update public.bikes
+    set ridden_km = ridden_km + new.distance_km,
+        odometer_km = odometer_km + new.distance_km
+    where id = new.bike_id and user_id = new.user_id;
+  end if;
+  return null;
+end;
+$function$
+"
+07 functions,bump_comments_count(),"[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.bump_comments_count()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+begin
+  if tg_op = 'INSERT' then
+    update public.rides set comments_count = comments_count + 1 where id = new.ride_id;
+    return new;
+  elsif tg_op = 'DELETE' then
+    update public.rides set comments_count = greatest(comments_count - 1, 0) where id = old.ride_id;
+    return old;
+  end if;
+  return null;
+end;
+$function$
+"
+07 functions,bump_kudos_count(),"[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.bump_kudos_count()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+begin
+  if tg_op = 'INSERT' then
+    update public.rides set kudos_count = kudos_count + 1 where id = new.ride_id;
+    return new;
+  elsif tg_op = 'DELETE' then
+    update public.rides set kudos_count = greatest(kudos_count - 1, 0) where id = old.ride_id;
+    return old;
+  end if;
+  return null;
+end;
+$function$
+"
+07 functions,can_view_ride(r rides),"[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.can_view_ride(r rides)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select
+    r.user_id = auth.uid()
+    or r.visibility = 'public'
+    or (
+      r.visibility = 'followers'
+      and public.is_following(auth.uid(), r.user_id)
+    );
+$function$
+"
+07 functions,claim_pre_enrollments(),"[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.claim_pre_enrollments()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+begin
+  if new.email is not null then
+    update public.pre_enrollments
+    set user_id = new.id
+    where user_id is null
+      and email = lower(new.email);
+  end if;
+  return new;
+end;
+$function$
+"
+07 functions,"complete_pre_enrollment(p_id uuid, p_session_id text, p_payment_intent text, p_customer text, p_amount_cents integer, p_currency text)","[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.complete_pre_enrollment(p_id uuid, p_session_id text DEFAULT NULL::text, p_payment_intent text DEFAULT NULL::text, p_customer text DEFAULT NULL::text, p_amount_cents integer DEFAULT NULL::integer, p_currency text DEFAULT NULL::text)
+ RETURNS TABLE(status text, username text)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'auth'
+AS $function$
+declare
+  r public.pre_enrollments%rowtype;
+  lost boolean := false;
+  note text;
+begin
+  select * into r from public.pre_enrollments pe where pe.id = p_id for update;
+  if not found then
+    return query select 'not_found'::text, null::text;
+    return;
+  end if;
+  if r.status = 'paid' then
+    return query select 'already_paid'::text, r.username;
+    return;
+  end if;
+
+  if r.username is not null and (
+    exists (
+      select 1 from public.profiles pr
+      left join auth.users u on u.id = pr.id
+      where pr.username = r.username and lower(coalesce(u.email, '')) <> r.email
+    )
+    or public.username_held_by_other(r.username, r.email, null)
+  ) then
+    lost := true;
+  end if;
+
+  begin
+    update public.pre_enrollments pe set
+      status = 'paid',
+      paid_at = now(),
+      stripe_checkout_session_id = coalesce(p_session_id, pe.stripe_checkout_session_id),
+      stripe_payment_intent_id = coalesce(p_payment_intent, pe.stripe_payment_intent_id),
+      stripe_customer_id = coalesce(p_customer, pe.stripe_customer_id),
+      amount_cents = coalesce(p_amount_cents, pe.amount_cents),
+      currency = coalesce(p_currency, pe.currency),
+      username = case when lost then null else pe.username end,
+      username_requested = case when lost then pe.username else pe.username_requested end
+    where pe.id = p_id;
+  exception when unique_violation then
+    -- Another payment for the same name landed at the same moment.
+    lost := true;
+    update public.pre_enrollments pe set
+      status = 'paid',
+      paid_at = now(),
+      stripe_checkout_session_id = coalesce(p_session_id, pe.stripe_checkout_session_id),
+      stripe_payment_intent_id = coalesce(p_payment_intent, pe.stripe_payment_intent_id),
+      stripe_customer_id = coalesce(p_customer, pe.stripe_customer_id),
+      amount_cents = coalesce(p_amount_cents, pe.amount_cents),
+      currency = coalesce(p_currency, pe.currency),
+      username = null,
+      username_requested = pe.username
+    where pe.id = p_id;
+  end;
+
+  if lost then
+    note := format('@%s was taken before this payment completed; the rider needs to pick another username in the app.', r.username);
+    update public.pre_enrollments pe
+    set admin_note = concat_ws(E'\n', nullif(pe.admin_note, ''), note)
+    where pe.id = p_id;
+    return query select 'paid_username_taken'::text, null::text;
+  else
+    return query select 'paid'::text, r.username;
+  end if;
+end;
+$function$
+"
+07 functions,ensure_single_primary_bike(),"CREATE OR REPLACE FUNCTION public.ensure_single_primary_bike()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+begin
+  if new.is_primary then
+    update public.bikes
+    set is_primary = false
+    where user_id = new.user_id
+      and id <> new.id
+      and is_primary = true;
+  end if;
+  return new;
+end;
+$function$
+"
+07 functions,handle_new_user(),"[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.handle_new_user()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  base_username text;
+  candidate text;
+  n int := 0;
+begin
+  select pe.username into candidate
+  from public.pre_enrollments pe
+  where pe.email = lower(new.email) and pe.status = 'paid' and pe.username is not null
+    and not exists (select 1 from public.profiles p where p.username = pe.username)
+  order by pe.paid_at desc nulls last
+  limit 1;
+
+  if candidate is null then
+    base_username := regexp_replace(
+      lower(coalesce(
+        new.raw_user_meta_data->>'preferred_username',
+        split_part(coalesce(new.email, 'rider'), '@', 1),
+        'rider'
+      )),
+      '[^a-z0-9_]',
+      '',
+      'g'
+    );
+
+    if char_length(base_username) < 3 then
+      base_username := 'rider';
+    end if;
+    base_username := left(base_username, 20);
+
+    candidate := base_username;
+    while exists (select 1 from public.profiles p where p.username = candidate)
+       or public.username_held_by_other(candidate, new.email, new.id) loop
+      n := n + 1;
+      candidate := left(base_username, 20 - char_length(n::text)) || n::text;
+    end loop;
+  end if;
+
+  insert into public.profiles (id, username, display_name, avatar_url, onboarding_completed)
+  values (
+    new.id,
+    candidate,
+    coalesce(new.raw_user_meta_data->>'full_name', new.raw_user_meta_data->>'name', candidate),
+    new.raw_user_meta_data->>'avatar_url',
+    false
+  )
+  on conflict (id) do nothing;
+
+  return new;
+end;
+$function$
+"
+07 functions,is_admin(min_role text),"[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.is_admin(min_role text DEFAULT 'viewer'::text)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select exists (
+    select 1
+    from public.admins a
+    where a.user_id = auth.uid()
+      and (min_role = 'viewer' or a.role = 'admin')
+  );
+$function$
+"
+07 functions,"is_following(viewer uuid, owner uuid)","[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.is_following(viewer uuid, owner uuid)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select exists (
+    select 1
+    from public.follows f
+    where f.follower_id = viewer
+      and f.following_id = owner
+  );
+$function$
+"
+07 functions,is_founding_rider(uid uuid),"[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.is_founding_rider(uid uuid DEFAULT auth.uid())
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select exists (
+    select 1
+    from public.pre_enrollments p
+    where p.user_id = uid
+      and p.status = 'paid'
+  );
+$function$
+"
+07 functions,link_pre_enrollment_user(),"[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.link_pre_enrollment_user()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+begin
+  if new.user_id is null then
+    select u.id into new.user_id
+    from auth.users u
+    where lower(u.email) = new.email
+    limit 1;
+  end if;
+  return new;
+end;
+$function$
+"
+07 functions,my_reserved_username(),"[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.my_reserved_username()
+ RETURNS text
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'auth'
+AS $function$
+  select pe.username
+  from public.pre_enrollments pe
+  where pe.status = 'paid' and pe.username is not null
+    and pe.username_released_at is null
+    and (pe.user_id = auth.uid()
+         or pe.email = (select lower(u.email) from auth.users u where u.id = auth.uid()))
+  order by pe.paid_at desc nulls last
+  limit 1;
+$function$
+"
+07 functions,notify_follow(),"[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.notify_follow()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+begin
+  if tg_op = 'INSERT' then
+    insert into public.notifications (user_id, actor_id, kind)
+    values (new.following_id, new.follower_id, 'follow')
+    on conflict do nothing;
+    return new;
+  end if;
+  delete from public.notifications n
+  where n.kind = 'follow'
+    and n.user_id = old.following_id
+    and n.actor_id = old.follower_id;
+  return old;
+end;
+$function$
+"
+07 functions,notify_kudos(),"[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.notify_kudos()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  owner uuid;
+begin
+  if tg_op = 'INSERT' then
+    select r.user_id into owner from public.rides r where r.id = new.ride_id;
+    -- Kudos on your own ride isn't news.
+    if owner is not null and owner <> new.user_id then
+      insert into public.notifications (user_id, actor_id, kind, ride_id)
+      values (owner, new.user_id, 'kudos', new.ride_id)
+      on conflict do nothing;
+    end if;
+    return new;
+  end if;
+  delete from public.notifications n
+  where n.kind = 'kudos'
+    and n.actor_id = old.user_id
+    and n.ride_id = old.ride_id;
+  return old;
+end;
+$function$
+"
+07 functions,pre_enrollment_count(),"[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.pre_enrollment_count()
+ RETURNS integer
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select count(distinct email)::int
+  from public.pre_enrollments
+  where status = 'paid';
+$function$
+"
+07 functions,pre_enrollment_hold(),"CREATE OR REPLACE FUNCTION public.pre_enrollment_hold()
+ RETURNS interval
+ LANGUAGE sql
+ IMMUTABLE
+AS $function$ select interval '45 minutes' $function$
+"
+07 functions,protect_bike_ridden_km(),"CREATE OR REPLACE FUNCTION public.protect_bike_ridden_km()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+begin
+  if pg_trigger_depth() > 1 then
+    return new;
+  end if;
+  new.ridden_km := case when tg_op = 'INSERT' then 0 else old.ridden_km end;
+  return new;
+end;
+$function$
+"
+07 functions,protect_reserved_username(),"[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.protect_reserved_username()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'auth'
+AS $function$
+declare
+  em text;
+begin
+  if new.username is null or (tg_op = 'UPDATE' and new.username is not distinct from old.username) then
+    return new;
+  end if;
+  select lower(u.email) into em from auth.users u where u.id = new.id;
+  if public.username_held_by_other(new.username, em, new.id) then
+    raise exception 'That username is reserved'
+      using errcode = 'unique_violation', hint = 'username_reserved';
+  end if;
+  return new;
+end;
+$function$
+"
+07 functions,protect_ride_counts(),"CREATE OR REPLACE FUNCTION public.protect_ride_counts()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+begin
+  if pg_trigger_depth() > 1 then
+    return new;
+  end if;
+  if tg_op = 'INSERT' then
+    new.kudos_count := 0;
+    new.comments_count := 0;
+  else
+    new.kudos_count := old.kudos_count;
+    new.comments_count := old.comments_count;
+  end if;
+  return new;
+end;
+$function$
+"
+07 functions,release_reserved_username(),"[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.release_reserved_username()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'auth'
+AS $function$
+begin
+  if old.username is null or new.username is not distinct from old.username then
+    return new;
+  end if;
+  update public.pre_enrollments pe
+  set username_released_at = now()
+  where pe.username = old.username
+    and pe.username_released_at is null
+    and (pe.user_id = new.id
+         or pe.email = (select lower(u.email) from auth.users u where u.id = new.id));
+  return new;
+end;
+$function$
+"
+07 functions,"ride_flag_point(points jsonb, OUT lat double precision, OUT lng double precision)","CREATE OR REPLACE FUNCTION public.ride_flag_point(points jsonb, OUT lat double precision, OUT lng double precision)
+ RETURNS record
+ LANGUAGE sql
+ IMMUTABLE
+AS $function$
+  with arr as (
+    select case
+             when jsonb_typeof(points) = 'object' then points -> 'p'
+             else points
+           end as a
+  ),
+  p as (
+    select coalesce((e ->> 'lat')::double precision,
+                    (e ->> 0)::double precision) as plat,
+           coalesce((e ->> 'lng')::double precision,
+                    (e ->> 1)::double precision) as plng,
+           i
+    from arr,
+         jsonb_array_elements(
+           case when jsonb_typeof(arr.a) = 'array' then arr.a else '[]'::jsonb end
+         ) with ordinality as t (e, i)
+    where (jsonb_typeof(e) = 'object' and e ? 'lat' and e ? 'lng')
+       or (jsonb_typeof(e) = 'array' and jsonb_array_length(e) >= 2)
+  ),
+  s as (
+    select plat as lat0, plng as lng0 from p order by i limit 1
+  )
+  select p.plat, p.plng
+  from p, s
+  -- Equirectangular: plenty to rank points within one ride.
+  order by power((p.plng - s.lng0) * cos(radians(s.lat0)), 2)
+           + power(p.plat - s.lat0, 2) desc,
+           p.i
+  limit 1;
+$function$
+"
+07 functions,"ride_track_preview(points jsonb, max_points integer)","CREATE OR REPLACE FUNCTION public.ride_track_preview(points jsonb, max_points integer DEFAULT 200)
+ RETURNS jsonb
+ LANGUAGE sql
+ IMMUTABLE
+AS $function$
+  with arr as (
+    select case
+             when jsonb_typeof(points) = 'object' then points -> 'p'
+             else points
+           end as a
+  ),
+  p as (
+    select coalesce((e ->> 'lat')::double precision,
+                    (e ->> 0)::double precision) as plat,
+           coalesce((e ->> 'lng')::double precision,
+                    (e ->> 1)::double precision) as plng,
+           row_number() over (order by i) as k
+    from arr,
+         jsonb_array_elements(
+           case when jsonb_typeof(arr.a) = 'array' then arr.a else '[]'::jsonb end
+         ) with ordinality as t (e, i)
+    where (jsonb_typeof(e) = 'object' and e ? 'lat' and e ? 'lng')
+       or (jsonb_typeof(e) = 'array' and jsonb_array_length(e) >= 2)
+  ),
+  n as (
+    select count(*) as total,
+           greatest(ceil(count(*)::numeric / greatest(max_points, 2))::bigint, 1)
+             as step
+    from p
+  )
+  select jsonb_build_object(
+    'v', 2,
+    'p', coalesce(
+      jsonb_agg(
+        jsonb_build_array(round(p.plat::numeric, 5), round(p.plng::numeric, 5))
+        order by p.k
+      ),
+      '[]'::jsonb
+    )
+  )
+  from p, n
+  where (p.k - 1) % n.step = 0 or p.k = n.total;
+$function$
+"
+07 functions,rider_leaderboard(max_riders integer),"CREATE OR REPLACE FUNCTION public.rider_leaderboard(max_riders integer DEFAULT 100)
+ RETURNS TABLE(id uuid, username text, display_name text, avatar_url text, city text, rides bigint, total_km numeric, longest_km numeric, climb_m numeric, biggest_climb_m numeric, places bigint, longest_secs integer)
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'public'
+AS $function$
+  select p.id,
+         p.username,
+         p.display_name,
+         p.avatar_url,
+         p.city,
+         count(r.id),
+         coalesce(sum(r.distance_km), 0),
+         coalesce(max(r.distance_km), 0),
+         coalesce(sum(r.elevation_m), 0),
+         coalesce(max(r.elevation_m), 0),
+         count(distinct r.end_place),
+         coalesce(max(r.moving_time_secs), 0)
+  from public.rides r
+  join public.profiles p on p.id = r.user_id
+  group by p.id
+  order by sum(r.distance_km) desc
+  limit greatest(least(max_riders, 500), 1);
+$function$
+"
+07 functions,set_ride_flag(),"[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.set_ride_flag()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  f record;
+begin
+  select * into f from public.ride_flag_point(new.points);
+  update public.rides
+  set flag_lat = f.lat, flag_lng = f.lng
+  where id = new.ride_id;
+  return new;
+end;
+$function$
+"
+07 functions,set_ride_track_preview(),"CREATE OR REPLACE FUNCTION public.set_ride_track_preview()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+begin
+  new.preview := public.ride_track_preview(new.points);
+  return new;
+end;
+$function$
+"
+07 functions,set_updated_at(),"CREATE OR REPLACE FUNCTION public.set_updated_at()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$function$
+"
+07 functions,"start_pre_enrollment(p_email text, p_username text, p_source jsonb, p_bike text)","[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.start_pre_enrollment(p_email text, p_username text, p_source jsonb DEFAULT '{}'::jsonb, p_bike text DEFAULT NULL::text)
+ RETURNS TABLE(id uuid, username text, already_paid boolean)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'auth'
+AS $function$
+declare
+  em text := lower(trim(p_email));
+  name text := nullif(lower(trim(coalesce(p_username, ''))), '');
+  new_id uuid;
+begin
+  if name is not null and (char_length(name) not between 3 and 24 or name !~ '^[a-z0-9_]+$') then
+    raise exception 'invalid_username';
+  end if;
+
+  -- Already paid with this email: nothing more to pay.
+  return query
+    select pe.id, pe.username, true from public.pre_enrollments pe
+    where pe.email = em and pe.status = 'paid'
+    order by pe.paid_at desc nulls last limit 1;
+  if found then return; end if;
+
+  -- This email's earlier unfinished checkouts are replaced by this one.
+  update public.pre_enrollments pe set status = 'expired'
+  where pe.email = em and pe.status = 'pending';
+
+  if name is not null and (
+    exists (
+      select 1 from public.profiles pr
+      left join auth.users u on u.id = pr.id
+      where pr.username = name and lower(coalesce(u.email, '')) <> em
+    )
+    or public.username_held_by_other(name, em, null)
+  ) then
+    raise exception 'username_taken';
+  end if;
+
+  insert into public.pre_enrollments (email, username, bike, source)
+  values (em, name, nullif(trim(coalesce(p_bike, '')), ''), coalesce(p_source, '{}'::jsonb))
+  returning pre_enrollments.id into new_id;
+
+  return query select new_id, name, false;
+end;
+$function$
+"
+07 functions,"username_held_by_other(p_username text, p_email text, p_user_id uuid)","[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.username_held_by_other(p_username text, p_email text DEFAULT NULL::text, p_user_id uuid DEFAULT NULL::uuid)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select exists (
+    select 1
+    from public.pre_enrollments p
+    where p.username = lower(p_username)
+      and p.status = 'paid'
+      and p.username_released_at is null
+      and (p_email is null or p.email <> lower(p_email))
+      and (p_user_id is null or p.user_id is distinct from p_user_id)
+  );
+$function$
+"
+07 functions,"username_status(p_username text, p_email text)","[SECURITY DEFINER] CREATE OR REPLACE FUNCTION public.username_status(p_username text, p_email text DEFAULT NULL::text)
+ RETURNS text
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'auth'
+AS $function$
+declare
+  name text := lower(trim(coalesce(p_username, '')));
+  me uuid := auth.uid();
+  my_email text := lower(nullif(trim(coalesce(p_email, '')), ''));
+begin
+  if char_length(name) not between 3 and 24 or name !~ '^[a-z0-9_]+$' then
+    return 'invalid';
+  end if;
+  if me is not null then
+    select lower(u.email) into my_email from auth.users u where u.id = me;
+  end if;
+
+  if exists (
+    select 1 from public.profiles pr
+    left join auth.users u on u.id = pr.id
+    where pr.username = name
+      and (me is null or pr.id <> me)
+      and (my_email is null or lower(coalesce(u.email, '')) <> my_email)
+  ) then
+    return 'taken';
+  end if;
+
+  if public.username_held_by_other(name, my_email, me) then
+    return 'reserved';
+  end if;
+  return 'available';
+end;
+$function$
+"
+08 triggers,auth.users : on_auth_user_claim_pre_enrollments,CREATE TRIGGER on_auth_user_claim_pre_enrollments AFTER INSERT OR UPDATE OF email ON auth.users FOR EACH ROW EXECUTE FUNCTION claim_pre_enrollments()
+08 triggers,auth.users : on_auth_user_created,CREATE TRIGGER on_auth_user_created AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION handle_new_user()
+08 triggers,public.bikes : bikes_ensure_primary,CREATE TRIGGER bikes_ensure_primary BEFORE INSERT OR UPDATE OF is_primary ON public.bikes FOR EACH ROW EXECUTE FUNCTION ensure_single_primary_bike()
+08 triggers,public.bikes : bikes_protect_ridden_km,CREATE TRIGGER bikes_protect_ridden_km BEFORE INSERT OR UPDATE ON public.bikes FOR EACH ROW EXECUTE FUNCTION protect_bike_ridden_km()
+08 triggers,public.bikes : bikes_set_updated_at,CREATE TRIGGER bikes_set_updated_at BEFORE UPDATE ON public.bikes FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+08 triggers,public.comments : comments_count_ad,CREATE TRIGGER comments_count_ad AFTER DELETE ON public.comments FOR EACH ROW EXECUTE FUNCTION bump_comments_count()
+08 triggers,public.comments : comments_count_ai,CREATE TRIGGER comments_count_ai AFTER INSERT ON public.comments FOR EACH ROW EXECUTE FUNCTION bump_comments_count()
+08 triggers,public.comments : comments_set_updated_at,CREATE TRIGGER comments_set_updated_at BEFORE UPDATE ON public.comments FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+08 triggers,public.follows : follows_notify_ad,CREATE TRIGGER follows_notify_ad AFTER DELETE ON public.follows FOR EACH ROW EXECUTE FUNCTION notify_follow()
+08 triggers,public.follows : follows_notify_ai,CREATE TRIGGER follows_notify_ai AFTER INSERT ON public.follows FOR EACH ROW EXECUTE FUNCTION notify_follow()
+08 triggers,public.kudos : kudos_count_ad,CREATE TRIGGER kudos_count_ad AFTER DELETE ON public.kudos FOR EACH ROW EXECUTE FUNCTION bump_kudos_count()
+08 triggers,public.kudos : kudos_count_ai,CREATE TRIGGER kudos_count_ai AFTER INSERT ON public.kudos FOR EACH ROW EXECUTE FUNCTION bump_kudos_count()
+08 triggers,public.kudos : kudos_notify_ad,CREATE TRIGGER kudos_notify_ad AFTER DELETE ON public.kudos FOR EACH ROW EXECUTE FUNCTION notify_kudos()
+08 triggers,public.kudos : kudos_notify_ai,CREATE TRIGGER kudos_notify_ai AFTER INSERT ON public.kudos FOR EACH ROW EXECUTE FUNCTION notify_kudos()
+08 triggers,public.pre_enrollments : pre_enrollments_apply_username,"CREATE TRIGGER pre_enrollments_apply_username AFTER INSERT OR UPDATE OF status, user_id ON public.pre_enrollments FOR EACH ROW EXECUTE FUNCTION apply_reserved_username()"
+08 triggers,public.pre_enrollments : pre_enrollments_link_user,CREATE TRIGGER pre_enrollments_link_user BEFORE INSERT OR UPDATE OF email ON public.pre_enrollments FOR EACH ROW EXECUTE FUNCTION link_pre_enrollment_user()
+08 triggers,public.pre_enrollments : pre_enrollments_set_updated_at,CREATE TRIGGER pre_enrollments_set_updated_at BEFORE UPDATE ON public.pre_enrollments FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+08 triggers,public.profiles : profiles_protect_reserved_username,CREATE TRIGGER profiles_protect_reserved_username BEFORE INSERT OR UPDATE OF username ON public.profiles FOR EACH ROW EXECUTE FUNCTION protect_reserved_username()
+08 triggers,public.profiles : profiles_release_reserved_username,CREATE TRIGGER profiles_release_reserved_username AFTER UPDATE OF username ON public.profiles FOR EACH ROW EXECUTE FUNCTION release_reserved_username()
+08 triggers,public.profiles : profiles_set_updated_at,CREATE TRIGGER profiles_set_updated_at BEFORE UPDATE ON public.profiles FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+08 triggers,public.ride_tracks : ride_tracks_set_flag,CREATE TRIGGER ride_tracks_set_flag AFTER INSERT OR UPDATE OF points ON public.ride_tracks FOR EACH ROW EXECUTE FUNCTION set_ride_flag()
+08 triggers,public.ride_tracks : ride_tracks_set_preview,CREATE TRIGGER ride_tracks_set_preview BEFORE INSERT OR UPDATE OF points ON public.ride_tracks FOR EACH ROW EXECUTE FUNCTION set_ride_track_preview()
+08 triggers,public.rides : rides_bike_km_ad,CREATE TRIGGER rides_bike_km_ad AFTER DELETE ON public.rides FOR EACH ROW EXECUTE FUNCTION bump_bike_ridden_km()
+08 triggers,public.rides : rides_bike_km_ai,CREATE TRIGGER rides_bike_km_ai AFTER INSERT ON public.rides FOR EACH ROW EXECUTE FUNCTION bump_bike_ridden_km()
+08 triggers,public.rides : rides_bike_km_au,"CREATE TRIGGER rides_bike_km_au AFTER UPDATE OF bike_id, distance_km ON public.rides FOR EACH ROW WHEN (((old.bike_id IS DISTINCT FROM new.bike_id) OR (old.distance_km IS DISTINCT FROM new.distance_km))) EXECUTE FUNCTION bump_bike_ridden_km()"
+08 triggers,public.rides : rides_protect_counts,CREATE TRIGGER rides_protect_counts BEFORE INSERT OR UPDATE ON public.rides FOR EACH ROW EXECUTE FUNCTION protect_ride_counts()
+08 triggers,public.rides : rides_set_updated_at,CREATE TRIGGER rides_set_updated_at BEFORE UPDATE ON public.rides FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+09 enums,notification_kind,"kudos, follow"
+09 enums,pre_enrollment_status,"pending, paid, failed, expired, refunded"
+09 enums,ride_media_kind,"photo, video"
+09 enums,ride_visibility,"public, followers, private"
+10 grants,admins : anon,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,admins : authenticated,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,bikes : anon,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,bikes : authenticated,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,comments : anon,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,comments : authenticated,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,follows : anon,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,follows : authenticated,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,kudos : anon,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,kudos : authenticated,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,notifications : anon,"DELETE, REFERENCES, SELECT, TRIGGER, TRUNCATE"
+10 grants,notifications : authenticated,"DELETE, REFERENCES, SELECT, TRIGGER, TRUNCATE"
+10 grants,pre_enrollments : anon,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,pre_enrollments : authenticated,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,profiles : anon,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,profiles : authenticated,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,ride_media : anon,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,ride_media : authenticated,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,ride_tracks : anon,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,ride_tracks : authenticated,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,rides : anon,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+10 grants,rides : authenticated,"DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE"
+11 buckets,bike-photos,PUBLIC
+11 buckets,ride-cards,PUBLIC
+11 buckets,ride-media,PUBLIC
+12 extensions,pg_stat_statements,1.11
+12 extensions,pgcrypto,1.3
+12 extensions,plpgsql,1.0
+12 extensions,supabase_vault,0.3.1
+12 extensions,uuid-ossp,1.1

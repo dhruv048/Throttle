@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../models/geo.dart';
 import '../models/models.dart';
 
 /// One location update, decoupled from geolocator so the maths is testable.
@@ -39,19 +40,6 @@ class GpsFix {
   }
 }
 
-double haversineM(double lat1, double lon1, double lat2, double lon2) {
-  const r = 6371000.0;
-  double toR(double d) => d * math.pi / 180;
-  final dLat = toR(lat2 - lat1);
-  final dLon = toR(lon2 - lon1);
-  final h = math.sin(dLat / 2) * math.sin(dLat / 2) +
-      math.cos(toR(lat1)) *
-          math.cos(toR(lat2)) *
-          math.sin(dLon / 2) *
-          math.sin(dLon / 2);
-  return 2 * r * math.asin(math.min(1, math.sqrt(h)));
-}
-
 /// Turns a noisy GPS stream into ride distance, moving time, top speed and
 /// climb.
 ///
@@ -66,29 +54,21 @@ double haversineM(double lat1, double lon1, double lat2, double lon2) {
 ///   measured as speed × time, which also follows curves instead of cutting
 ///   chords.
 class RideTracker {
-  RideTracker({
-    this.maxAccuracyM = 30,
-    this.minStepM = 5,
-    this.glitchSpeedKmh = 250,
-    this.movingSpeedMps = 1.0,
-    this.climbThresholdM = 4,
-  });
-
   /// Fixes less accurate than this are ignored entirely.
-  final double maxAccuracyM;
+  static const maxAccuracyM = 30.0;
 
   /// Smallest step committed while clearly moving.
-  final double minStepM;
+  static const minStepM = 5.0;
 
   /// Implied speeds above this are GPS glitches (teleports).
-  final double glitchSpeedKmh;
+  static const glitchSpeedKmh = 250.0;
 
   /// Segments are credited moving time at no less than this speed, so a long
   /// stop followed by a few metres of movement doesn't count as riding.
-  final double movingSpeedMps;
+  static const movingSpeedMps = 1.0;
 
   /// Altitude hysteresis; smaller rises are treated as noise.
-  final double climbThresholdM;
+  static const climbThresholdM = 4.0;
 
   static const _stoppedMps = 0.5;
   static const _movingMps = 2.0;
@@ -111,9 +91,6 @@ class RideTracker {
   double get distanceKm => distanceM / 1000;
   double get avgSpeedKmh =>
       movingSecs > 0 ? distanceKm / (movingSecs / 3600) : 0;
-
-  /// Latest fix with acceptable accuracy, recording or not.
-  GpsFix? get lastGoodFix => _lastGood;
 
   /// Starts or resumes recording.
   void start({DateTime? now}) {

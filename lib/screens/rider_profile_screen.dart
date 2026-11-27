@@ -1,29 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../format.dart';
 import '../models/models.dart';
 import '../providers/core.dart';
-import '../providers/live.dart';
 import '../providers/navigation.dart';
 import '../providers/rider.dart';
 import '../providers/rides.dart';
 import '../theme.dart';
+import '../units.dart';
 import '../widgets/bike_chooser.dart';
 import '../widgets/follow_button.dart';
+import '../widgets/flags/flags_map.dart';
+import '../widgets/profile_header.dart';
 import '../widgets/profile_tabs.dart';
-import '../widgets/rider_avatar.dart';
-import '../widgets/skeleton.dart';
+import '../widgets/rider_stats_card.dart';
 import '../widgets/ui.dart';
-import '../units.dart';
-
-/// Opens [rider]'s profile page. What's already known about them shows
-/// straight away while the rest loads.
-void openRiderProfile(BuildContext context, Profile rider) {
-  Navigator.of(context).push(MaterialPageRoute<void>(
-    builder: (_) => RiderProfileScreen(riderId: rider.id, initial: rider),
-  ));
-}
 
 /// Any rider's page: who they are, Follow, their garage, then their
 /// activities (the rides you may see: followers-only ones once you follow
@@ -48,8 +39,7 @@ class _RiderProfileScreenState extends ConsumerState<RiderProfileScreen> {
 
   Future<void> _refresh() => refreshAll(ref, [
         riderProfileProvider(riderId).future,
-        riderFollowCountsProvider(riderId).future,
-        riderRideCountProvider(riderId).future,
+        riderStatsProvider(riderId).future,
         riderBikesProvider(riderId).future,
         riderRidesProvider(riderId).future,
         riderMemoriesProvider(riderId).future,
@@ -70,24 +60,18 @@ class _RiderProfileScreenState extends ConsumerState<RiderProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final profileState = ref.watch(riderProfileProvider(riderId));
-    final countsState = ref.watch(riderFollowCountsProvider(riderId));
-    final rideCountState = ref.watch(riderRideCountProvider(riderId));
+    final stats = ref.watch(riderStatsProvider(riderId)).value;
+    final units = context.units;
     final bikesState = ref.watch(riderBikesProvider(riderId));
     final isMe = ref.watch(currentUserIdProvider) == riderId;
 
     final profile = profileState.value ?? widget.initial;
-    final name = profile?.displayName ?? profile?.username ?? 'Rider';
-    final counts = countsState.value;
     final notFound = profileState.hasValue && profileState.value == null;
 
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
         backgroundColor: AppColors.background,
-        title: Text(
-          profile?.username != null ? '@${profile!.username}' : name,
-          style: displayStyle(size: 20),
-        ),
       ),
       body: notFound
           ? Center(
@@ -96,14 +80,8 @@ class _RiderProfileScreenState extends ConsumerState<RiderProfileScreen> {
             )
           : RefreshIndicator(
               onRefresh: _refresh,
-              child: NotificationListener<ScrollNotification>(
-                onNotification: (n) {
-                  if (n.metrics.axis == Axis.vertical &&
-                      n.metrics.extentAfter < 600) {
-                    _loadMore();
-                  }
-                  return false;
-                },
+              child: LoadMoreOnScroll(
+                onLoadMore: _loadMore,
                 child: CustomScrollView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
@@ -111,7 +89,10 @@ class _RiderProfileScreenState extends ConsumerState<RiderProfileScreen> {
                       padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
                       sliver: SliverList.list(
                         children: [
-                          _header(profile, name, loading: profile == null),
+                          ProfileHeader(
+                              profile: profile,
+                              avatarSize: 72,
+                              loading: profile == null),
                           if (profile?.bio?.trim().isNotEmpty == true) ...[
                             const SizedBox(height: 14),
                             Text(profile!.bio!.trim(),
@@ -129,15 +110,11 @@ class _RiderProfileScreenState extends ConsumerState<RiderProfileScreen> {
                             ),
                           ],
                           const SizedBox(height: 16),
-                          AppCard(
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                            child: Row(
-                              children: [
-                                _count(counts?.followers, 'followers'),
-                                _count(counts?.following, 'following'),
-                                _count(rideCountState.value, 'rides'),
-                              ],
-                            ),
+                          RiderStatsCard(
+                            rides: stats?.rides,
+                            km: stats?.km,
+                            topKmh: stats?.topKmh,
+                            units: units,
                           ),
                         ],
                       ),
@@ -172,10 +149,9 @@ class _RiderProfileScreenState extends ConsumerState<RiderProfileScreen> {
 
   Widget _activities(bool isMe) {
     final ridesState = ref.watch(riderRidesProvider(riderId));
-    final deleted = ref.watch(deletedRidesProvider);
     final pages = ridesState.value;
     return RideListSliver(
-      rides: pages?.items.where((f) => !deleted.contains(f.ride.id)).toList(),
+      rides: pages?.items,
       loading: ridesState.isLoading,
       loadingMore: pages?.loadingMore ?? false,
       empty: isMe
@@ -185,15 +161,12 @@ class _RiderProfileScreenState extends ConsumerState<RiderProfileScreen> {
     );
   }
 
-  static Widget _noTile(BikeRecord _) => const SizedBox.shrink();
-
   Widget _garage(AsyncValue<List<BikeRecord>> bikesState,
       {required bool isMe}) {
     final bikes = bikesState.value;
     if (bikes == null) {
       return bikesState.isLoading
-          ? const BikeGrid(
-              bikes: [], tile: _noTile, loading: true, padding: EdgeInsets.zero)
+          ? const BikeGrid.loading()
           : const TabMessage('Couldn\'t load bikes. Pull down to retry.');
     }
     if (bikes.isEmpty) {
@@ -205,71 +178,6 @@ class _RiderProfileScreenState extends ConsumerState<RiderProfileScreen> {
         title: 'Empty garage',
       );
     }
-    return BikeGrid(
-      bikes: bikes,
-      padding: EdgeInsets.zero,
-      tile: (b) => BikeTile(
-        bike: b,
-        badge: b.isPrimary ? 'Primary' : null,
-        subtitle: '${context.units.totalText(b.riddenKm)} ridden',
-      ),
-    );
-  }
-
-  Widget _header(Profile? profile, String name, {required bool loading}) {
-    if (loading) {
-      return const Shimmer(
-        child: Row(
-          children: [
-            SkeletonBox.circle(size: 72),
-            SizedBox(width: 16),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SkeletonBox(width: 170, height: 28),
-                SizedBox(height: 8),
-                SkeletonBox(width: 120, height: 11),
-              ],
-            ),
-          ],
-        ),
-      );
-    }
-    final details = [
-      if (profile?.city?.isNotEmpty == true) profile!.city!,
-      if (profile?.username != null) '@${profile!.username}',
-    ].join(' · ');
-    return Row(
-      children: [
-        RiderAvatar(initials: profile?.initials ?? '', size: 72),
-        const SizedBox(width: 16),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(name, style: displayStyle(size: 30)),
-              if (details.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(details, style: monoStyle(size: 11, tracking: 0)),
-              ],
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _count(int? value, String label) {
-    return Expanded(
-      child: Column(
-        children: [
-          value == null
-              ? const Shimmer(child: SkeletonBox(width: 40, height: 24))
-              : Text(formatNumber(value), style: displayStyle(size: 24)),
-          const SizedBox(height: 4),
-          LabelMono(label),
-        ],
-      ),
-    );
+    return BikeGrid(bikes: bikes, tile: (b) => BikeTile.inGarage(bike: b));
   }
 }

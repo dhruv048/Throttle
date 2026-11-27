@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
+import '../format.dart';
 import '../services/achievements.dart';
 import '../theme.dart';
 import 'ui.dart';
@@ -81,42 +84,134 @@ class BadgeMedal extends StatelessWidget {
   }
 }
 
-/// Every badge for [totals], earned ones first, then those nearest to
-/// being earned. Tap one for what it takes.
-class BadgeGrid extends StatelessWidget {
-  const BadgeGrid({super.key, required this.totals});
+/// What's left to earn [badge]: "360 m to go", "1 ride to go".
+String toGo(RideBadge badge, RiderTotals totals) {
+  final left = badge.target - badge.value(totals);
+  if (badge.unit == 'h') return '${left.toStringAsFixed(1)} h to go';
+  final n = left.ceil();
+  final unit = switch (badge.unit) {
+    'rides' => n == 1 ? 'ride' : 'rides',
+    'places' => n == 1 ? 'place' : 'places',
+    final u => u,
+  };
+  return '${formatNumber(n)} $unit to go';
+}
+
+/// Every badge as a list of goals: the nearest to being earned first, those
+/// already earned at the bottom. [visible] show; the rest drop down below.
+class AchievementList extends StatefulWidget {
+  const AchievementList({super.key, required this.totals});
 
   final RiderTotals totals;
 
+  /// How many show until the rest are asked for.
+  static const _visible = 5;
+
+  /// Nearest to being earned first, earned last.
+  static List<RideBadge> ordered(RiderTotals totals) =>
+      [...RideBadge.all]..sort((a, b) {
+          final ea = a.earnedBy(totals), eb = b.earnedBy(totals);
+          if (ea != eb) return ea ? 1 : -1;
+          if (ea) return 0;
+          return b.progress(totals).compareTo(a.progress(totals));
+        });
+
+  @override
+  State<AchievementList> createState() => _AchievementListState();
+}
+
+class _AchievementListState extends State<AchievementList> {
+  bool _open = false;
+
   @override
   Widget build(BuildContext context) {
-    final badges = [...RideBadge.all]..sort((a, b) {
-        final ea = a.earnedBy(totals), eb = b.earnedBy(totals);
-        if (ea != eb) return ea ? -1 : 1;
-        return b.progress(totals).compareTo(a.progress(totals));
-      });
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        const gap = 10.0;
-        final width = (constraints.maxWidth - 2 * gap) / 3;
-        return Wrap(
-          spacing: gap,
-          runSpacing: 14,
+    final totals = widget.totals;
+    final badges = AchievementList.ordered(totals);
+    final earned = RideBadge.earned(totals).length;
+    final shown =
+        _open ? badges : badges.take(AchievementList._visible).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
           children: [
-            for (final b in badges)
-              SizedBox(
-                width: width,
-                child: _BadgeTile(badge: b, totals: totals),
+            Expanded(
+                child: Text('Achievements', style: displayStyle(size: 18))),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: AppColors.accent,
+                borderRadius: BorderRadius.circular(999),
               ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.emoji_events_rounded,
+                      size: 14, color: AppColors.accentForeground),
+                  const SizedBox(width: 5),
+                  Text('$earned / ${badges.length} achieved',
+                      style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.accentForeground)),
+                ],
+              ),
+            ),
           ],
-        );
-      },
+        ),
+        const SizedBox(height: 10),
+        AppCard(
+          child: AnimatedSize(
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: Column(
+              children: [
+                for (var i = 0; i < shown.length; i++) ...[
+                  if (i > 0)
+                    const Divider(
+                        height: 1, indent: 76, color: AppColors.border),
+                  _GoalRow(badge: shown[i], totals: totals),
+                ],
+                if (badges.length > AchievementList._visible) ...[
+                  const Divider(height: 1, color: AppColors.border),
+                  InkWell(
+                    onTap: () => setState(() => _open = !_open),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                              _open ? 'Show less' : 'Show all ${badges.length}',
+                              style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.primary)),
+                          const SizedBox(width: 4),
+                          AnimatedRotation(
+                            turns: _open ? 0.5 : 0,
+                            duration: const Duration(milliseconds: 300),
+                            child: const Icon(Icons.keyboard_arrow_down,
+                                size: 20, color: AppColors.primary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
 
-class _BadgeTile extends StatelessWidget {
-  const _BadgeTile({required this.badge, required this.totals});
+/// A badge as a goal: a ring of how far along, what's left, and the count.
+class _GoalRow extends StatelessWidget {
+  const _GoalRow({required this.badge, required this.totals});
 
   final RideBadge badge;
   final RiderTotals totals;
@@ -124,87 +219,167 @@ class _BadgeTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final earned = badge.earnedBy(totals);
-    return Semantics(
-      button: true,
-      label: '${badge.title}, ${earned ? 'earned' : 'not earned yet'}',
-      child: GestureDetector(
-        onTap: () => _explain(context, earned),
-        behavior: HitTestBehavior.opaque,
-        child: Column(
+    return InkWell(
+      onTap: () => showBadgeSheet(context, badge, totals),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+        child: Row(
           children: [
-            BadgeMedal(badge,
-                earned: earned, progress: badge.progress(totals), size: 58),
-            const SizedBox(height: 6),
-            Text(badge.title,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    fontSize: 12.5,
-                    height: 1.2,
-                    fontWeight: FontWeight.w600,
-                    color: earned
-                        ? AppColors.foreground
-                        : AppColors.mutedForeground)),
-            const SizedBox(height: 2),
-            Text(earned ? 'Earned' : badge.progressText(totals),
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: monoStyle(
-                    size: 10,
-                    tracking: 0,
-                    color: earned ? AppColors.primary : null)),
+            _GoalRing(
+              progress: badge.progress(totals),
+              icon: badgeIcon(badge),
+              earned: earned,
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text.rich(
+                    TextSpan(children: [
+                      TextSpan(
+                          text: badge.title,
+                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                      TextSpan(
+                          text: earned
+                              ? ' • Achieved'
+                              : ' • ${toGo(badge, totals)}',
+                          style: TextStyle(
+                              color: earned ? AppColors.primary : null)),
+                    ]),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 15.5, color: AppColors.foreground),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    earned ? badge.description : badge.progressText(totals),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 13.5, color: AppColors.mutedForeground),
+                  ),
+                ],
+              ),
+            ),
           ],
         ),
       ),
     );
   }
+}
 
-  void _explain(BuildContext context, bool earned) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppColors.card,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              BadgeMedal(badge,
-                  earned: earned, progress: badge.progress(totals), size: 88),
-              const SizedBox(height: 14),
-              Text(badge.title, style: displayStyle(size: 26)),
-              const SizedBox(height: 6),
-              Text(badge.description,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      fontSize: 15, color: AppColors.mutedForeground)),
-              const SizedBox(height: 14),
-              earned
-                  ? const LabelMono('Earned', color: AppColors.primary)
-                  : Column(
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(999),
-                          child: LinearProgressIndicator(
-                            value: badge.progress(totals),
-                            minHeight: 8,
-                            backgroundColor: AppColors.secondary,
-                            color: AppColors.primary,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(badge.progressText(totals),
-                            style: monoStyle(size: 12, tracking: 0)),
-                      ],
-                    ),
-            ],
+/// A grey ring filling with orange round [icon]; full and lit once earned.
+class _GoalRing extends StatelessWidget {
+  const _GoalRing(
+      {required this.progress, required this.icon, required this.earned});
+
+  final double progress;
+  final IconData icon;
+  final bool earned;
+
+  static const size = 46.0;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.square(
+      dimension: size,
+      child: CustomPaint(
+        painter: _RingPainter(earned ? 1 : progress),
+        child: Center(
+          child: Container(
+            width: size - 14,
+            height: size - 14,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: earned ? AppColors.primary : AppColors.panel,
+            ),
+            child: Icon(icon,
+                size: 17,
+                color: earned ? Colors.white : AppColors.mutedForeground),
           ),
         ),
       ),
     );
   }
+}
+
+class _RingPainter extends CustomPainter {
+  _RingPainter(this.progress);
+
+  final double progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const stroke = 4.0;
+    final rect = Offset.zero & size;
+    final ring = rect.deflate(stroke / 2);
+    final track = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke
+      ..color = AppColors.border;
+    canvas.drawArc(ring, 0, 2 * math.pi, false, track);
+    if (progress <= 0) return;
+    canvas.drawArc(
+      ring,
+      -math.pi / 2,
+      2 * math.pi * progress,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke
+        ..strokeCap = progress < 1 ? StrokeCap.round : StrokeCap.butt
+        ..color = AppColors.primary,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter old) => old.progress != progress;
+}
+
+/// What [badge] takes, and how close the rider is.
+void showBadgeSheet(BuildContext context, RideBadge badge, RiderTotals totals) {
+  final earned = badge.earnedBy(totals);
+  showModalBottomSheet<void>(
+    context: context,
+    builder: (ctx) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            BadgeMedal(badge,
+                earned: earned, progress: badge.progress(totals), size: 88),
+            const SizedBox(height: 14),
+            Text(badge.title, style: displayStyle(size: 26)),
+            const SizedBox(height: 6),
+            Text(badge.description,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    fontSize: 15, color: AppColors.mutedForeground)),
+            const SizedBox(height: 14),
+            earned
+                ? const LabelMono('Earned', color: AppColors.primary)
+                : Column(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: badge.progress(totals),
+                          minHeight: 8,
+                          backgroundColor: AppColors.secondary,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(badge.progressText(totals),
+                          style: monoStyle(size: 12, tracking: 0)),
+                    ],
+                  ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

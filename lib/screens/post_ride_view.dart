@@ -1,34 +1,33 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart' show XFile;
 
 import '../models/models.dart';
 import '../providers/core.dart';
+import '../repositories/journal_repository.dart';
 import '../providers/journal.dart';
 import '../providers/navigation.dart';
 import '../providers/recorder.dart';
 import '../providers/rider.dart';
-import '../services/place_names.dart';
+import '../format.dart';
 import '../theme.dart';
-import '../widgets/ride_celebration.dart';
-import '../widgets/ride_flag.dart';
+import '../widgets/ride_charts.dart';
+import '../widgets/ride_complete.dart';
+import '../widgets/bike_photo.dart';
+import '../widgets/confetti.dart';
+import '../widgets/flags/ride_flag.dart';
+import '../widgets/ride_stats.dart';
 import '../widgets/share_card.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/tracked_route_map.dart';
 import '../widgets/ui.dart';
 import '../widgets/visibility_picker.dart';
-import 'ride_detail_screen.dart' show formatRideDate;
-import 'share_ride_screen.dart';
+import '../routes.dart';
 import '../units.dart';
-
-/// "00:42:10"
-String clock(int s) {
-  final h = (s ~/ 3600).toString().padLeft(2, '0');
-  final m = ((s % 3600) ~/ 60).toString().padLeft(2, '0');
-  final sec = (s % 60).toString().padLeft(2, '0');
-  return '$h:$m:$sec';
-}
 
 /// After FINISH: carry on if it was a mistake, then the ride as it'll be
 /// posted (its map and stats, a title, what the rider wants to say about it,
@@ -41,7 +40,8 @@ class PostRideView extends ConsumerStatefulWidget {
   ConsumerState<PostRideView> createState() => _PostRideViewState();
 }
 
-class _PostRideViewState extends ConsumerState<PostRideView> {
+class _PostRideViewState extends ConsumerState<PostRideView>
+    with SingleTickerProviderStateMixin {
   /// The ride card's design. Share edits it too, so changes made there carry
   /// over to the card posted with the ride.
   late final ValueNotifier<ShareCardDesign> _card;
@@ -49,6 +49,10 @@ class _PostRideViewState extends ConsumerState<PostRideView> {
 
   /// The celebration has been shown for this ride.
   bool _celebrated = false;
+
+  /// Confetti over the page as the ride is celebrated.
+  late final AnimationController _confetti =
+      AnimationController(vsync: this, duration: ConfettiPainter.duration);
 
   /// The card design last posted with the ride.
   ShareCardDesign? _postedDesign;
@@ -62,11 +66,23 @@ class _PostRideViewState extends ConsumerState<PostRideView> {
   /// cover the buttons).
   String? _mediaNote;
 
+  /// "Saved to your profile" shows briefly, then fades ([_savedNoteFading])
+  /// and goes ([_savedNoteGone]).
+  Timer? _savedNoteTimer;
+  bool _savedNoteFading = false;
+  bool _savedNoteGone = false;
+
   FinishedRideNotifier get _finished => ref.read(finishedRideProvider.notifier);
 
   @override
   void initState() {
     super.initState();
+    // Uploaded: say so for a moment, then get out of the way.
+    ref.listenManual(
+        finishedRideProvider.select((f) => f?.saved?.synced ?? false),
+        (_, synced) {
+      if (synced) _hideSavedNoteSoon();
+    }, fireImmediately: true);
     final finished = ref.read(finishedRideProvider)!;
     _card = ValueNotifier(ShareCardDesign.initial(finished.item));
     _title = TextEditingController(text: finished.customTitle);
@@ -100,6 +116,8 @@ class _PostRideViewState extends ConsumerState<PostRideView> {
 
   @override
   void dispose() {
+    _savedNoteTimer?.cancel();
+    _confetti.dispose();
     _card.dispose();
     _title.dispose();
     _story.dispose();
@@ -133,46 +151,45 @@ class _PostRideViewState extends ConsumerState<PostRideView> {
     if (attach) _postCard();
   }
 
-  /// FINISH: its flag goes in, with what it earned, while it saves. From
-  /// there the rider shares it, looks at it (this page), or is done.
-  Future<void> _celebrate() async {
+  /// FINISH: confetti over this page while the ride saves. From here the
+  /// rider shares it, finishes it off, or is done.
+  void _celebrate() {
     final finished = ref.read(finishedRideProvider);
     if (_celebrated || !mounted || finished == null) return;
     if (!finished.worthSaving && !finished.saving && finished.saved == null) {
       return; // too short: saved only if the rider says so
     }
     _celebrated = true;
-    await showRideCelebration(context);
+    HapticFeedback.heavyImpact();
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) return;
+    _confetti.forward(from: 0);
+  }
+
+  void _hideSavedNoteSoon() {
+    _savedNoteTimer ??= Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _savedNoteFading = true);
+    });
   }
 
   /// Asks, then drops the ride (saved or not). False if it's kept.
   Future<bool> _confirmDiscard(BuildContext context) async {
     final finished = ref.read(finishedRideProvider);
     if (finished == null) return true;
-    final trivial = finished.ride.distanceKm < FinishedRideNotifier.minKeepKm &&
-        finished.ride.media.isEmpty;
-    if (!trivial) {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Discard this ride?'),
-          content: const Text(
-              'It will be deleted from your profile and stats, with the '
-              'photos added to it.'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Cancel')),
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Discard')),
-          ],
-        ),
-      );
-      if (ok != true) return false;
+    if (finished.worthSaving) {
+      final ok = await confirm(context,
+          title: 'Discard this ride?',
+          message: 'It will be deleted from your profile and stats, with the '
+              'photos added to it.',
+          action: 'Discard');
+      if (!ok) return false;
     }
+    final notifier = _finished;
+    final tabs = ref.read(currentTabProvider.notifier);
     try {
-      await _finished.discard();
+      await notifier.discard();
+      // Straight to Home, then the ride goes (not back to the chooser).
+      tabs.show(AppTab.home);
+      notifier.close();
       return true;
     } catch (e) {
       if (context.mounted) {
@@ -183,18 +200,26 @@ class _PostRideViewState extends ConsumerState<PostRideView> {
     }
   }
 
-  Future<void> _delete() => _confirmDiscard(context);
-
   /// Available as soon as the ride ends; doesn't wait for the save. The
   /// card picked there is the one posted with the ride.
   Future<void> _openShare() async {
     final finished = ref.read(finishedRideProvider);
     if (finished == null) return;
     hideKeyboard();
-    await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => ShareRideScreen(item: finished.item, design: _card),
-    ));
-    if (mounted) _postCard();
+    final done = await openShareRide(context, finished.item,
+        design: _card, showDone: true);
+    if (!mounted) return;
+    // The card picked there goes with the ride first; then Done there
+    // finishes this page (once it's saved) and goes Home.
+    await _postCard();
+    if (!done || !mounted) return;
+    // A moment to mark it, then Home appears under it as it fades.
+    final km = ref.read(finishedRideProvider)?.ride.distanceKm ?? 0;
+    await showRideComplete(context,
+        detail: km > 0 ? '${context.units.shortText(km)} in the bag' : null);
+    if (!mounted) return;
+    if (!(ref.read(finishedRideProvider)?.saving ?? true)) _finished.close();
+    ref.read(currentTabProvider.notifier).show(AppTab.home);
   }
 
   Future<void> _addMedia() async {
@@ -221,8 +246,7 @@ class _PostRideViewState extends ConsumerState<PostRideView> {
             : '${result.unplaced} don\'t say where they were taken: place '
                 'them on the route from the ride\'s journal once it\'s saved.',
       if (result.skipped > 0)
-        '${result.skipped} skipped (photos and videos up to 50 MB: JPEG, '
-            'PNG, HEIC, MP4, MOV).',
+        '${result.skipped} skipped (${JournalRepository.takes}).',
     ].join(' ');
     setState(() {
       _adding = false;
@@ -240,6 +264,21 @@ class _PostRideViewState extends ConsumerState<PostRideView> {
   Widget build(BuildContext context) {
     final finished = ref.watch(finishedRideProvider);
     if (finished == null) return const SizedBox.shrink();
+    return Stack(
+      children: [
+        Positioned.fill(child: _form(finished)),
+        Positioned.fill(
+          child: IgnorePointer(
+            child: RepaintBoundary(
+              child: CustomPaint(painter: ConfettiPainter(_confetti)),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _form(FinishedRide finished) {
     return Column(
       children: [
         Expanded(
@@ -248,34 +287,63 @@ class _PostRideViewState extends ConsumerState<PostRideView> {
           child: SingleChildScrollView(
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.only(top: 16, bottom: 24),
-            child: RiseIn(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _padded(_header(finished)),
-                  const SizedBox(height: 16),
-                  _padded(_summary(finished)),
-                  _section('Title', _titleField(finished)),
-                  _section('About the ride', _storyField()),
-                  _section('Motorcycle', _bikePicker(finished)),
-                  _section(
-                    'Photos & memories',
-                    _mediaStrip(finished),
-                    padded: false,
-                  ),
-                  if (_mediaNote != null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                      child: Text(_mediaNote!,
-                          style: monoStyle(size: 11, tracking: 0)),
-                    ),
-                  _section('Who can see this ride', _visibility(finished)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _padded(_header(finished)),
+                const SizedBox(height: 16),
+                _padded(_summary(finished)),
+                const SizedBox(height: 24),
+                _padded(_titleField(finished)),
+                const SizedBox(height: 12),
+                _padded(_storyField()),
+                if (RideCharts.canChart(finished.ride.points)) ...[
+                  const SizedBox(height: 24),
+                  _padded(RideCharts(points: finished.ride.points)),
                 ],
-              ),
+                _section('Motorcycle', _bikePicker(finished)),
+                _section(
+                  'Photos & memories',
+                  _mediaStrip(finished),
+                  padded: false,
+                ),
+                if (_mediaNote != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                    child: Text(_mediaNote!,
+                        style: monoStyle(size: 11, tracking: 0)),
+                  ),
+                _section('Who can see this ride', _visibility(finished)),
+                const SizedBox(height: 28),
+                _padded(_nextButton()),
+                const SizedBox(height: 16),
+                // Out of the way, at the end.
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      onPressed: finished.saving
+                          ? null
+                          : () => _confirmDiscard(context),
+                      style: TextButton.styleFrom(
+                          foregroundColor: AppColors.danger),
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      label: const Text('Discard ride',
+                          style: TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w600)),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         ),
-        _actions(finished),
+        // Above the floating tab bar.
+        Padding(
+          padding:
+              EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
+          child: _actions(finished),
+        ),
       ],
     );
   }
@@ -301,43 +369,86 @@ class _PostRideViewState extends ConsumerState<PostRideView> {
   Widget _header(FinishedRide finished) {
     final ride = finished.ride;
     final where = placesLine(ride.startPlace, ride.endPlace);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final when = ride.startedAt?.toLocal();
+    final n = finished.achievements?.flagNumber;
+    final heading = displayStyle(size: 32);
+    final counting = finished.achievements == null &&
+        (finished.worthSaving || finished.saving);
+    final naming = where == null && finished.namingPlaces;
+    return Column(
       children: [
-        Expanded(
-          child: Row(
-            children: [
-              Container(
-                width: 56,
-                height: 56,
-                padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
-                decoration: const BoxDecoration(
-                    color: AppColors.accent, shape: BoxShape.circle),
-                child: const PlantedFlag(size: 36, waving: true),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  Container(
+                    width: 56,
+                    height: 56,
+                    padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
+                    decoration: const BoxDecoration(
+                        color: AppColors.accent, shape: BoxShape.circle),
+                    child: const PlantedFlag(size: 36, waving: true),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (counting)
+                          // Its number is worked out as it saves: a
+                          // placeholder the heading's size till then.
+                          Stack(
+                            alignment: Alignment.centerLeft,
+                            children: [
+                              Opacity(
+                                  opacity: 0,
+                                  child: Text('Ride #0', style: heading)),
+                              const Shimmer(
+                                  child: SkeletonBox(width: 130, height: 28)),
+                            ],
+                          )
+                        else
+                          Text(n != null ? 'Ride #$n' : 'Nice ride.',
+                              style: heading),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Nice ride.', style: displayStyle(size: 32)),
-                    if (where != null) ...[
-                      const SizedBox(height: 4),
-                      Text(where,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: monoStyle(size: 12, tracking: 0)),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 10),
+            _resumeButton(finished),
+          ],
         ),
-        if (finished.canResume)
-          _ResumeBanner2(
-              onResume: () =>
-                  ref.read(rideRecorderProvider.notifier).resumeFinished()),
+        if (where != null || naming || when != null) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: Text.rich(
+              TextSpan(children: [
+                if (where != null)
+                  TextSpan(text: where, style: monoStyle(size: 12, tracking: 0))
+                else if (naming)
+                  // Place names are looked up as it saves.
+                  const WidgetSpan(
+                    alignment: PlaceholderAlignment.middle,
+                    child: Shimmer(child: SkeletonBox(width: 150, height: 10)),
+                  ),
+                if ((where != null || naming) && when != null)
+                  TextSpan(
+                      text: '  ·  ', style: monoStyle(size: 12, tracking: 0)),
+                if (when != null)
+                  TextSpan(
+                      text: formatRideDate(when),
+                      style: monoStyle(size: 12, tracking: 0)),
+              ]),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -345,7 +456,6 @@ class _PostRideViewState extends ConsumerState<PostRideView> {
   Widget _summary(FinishedRide finished) {
     final ride = finished.ride;
     final flag = flagPoint(ride.points);
-    final when = ride.startedAt?.toLocal();
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -359,61 +469,15 @@ class _PostRideViewState extends ConsumerState<PostRideView> {
             ],
           ),
           Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: StatBlock(
-                          value: context.units.fixed(ride.distanceKm, 2),
-                          label: context.units.distanceUnit,
-                          valueSize: 30),
-                    ),
-                    Expanded(
-                      child: StatBlock(
-                          value: clock(ride.movingTimeSecs),
-                          label: 'moving time',
-                          valueSize: 30),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: StatBlock(
-                          value: context.units.speedText(ride.maxSpeedKmh),
-                          label: 'top speed',
-                          valueSize: 30),
-                    ),
-                    Expanded(
-                      child: StatBlock(
-                          value: context.units.speedText(ride.avgSpeedKmh),
-                          label: 'avg speed',
-                          valueSize: 30),
-                    ),
-                  ],
-                ),
-              ],
+            padding: const EdgeInsets.fromLTRB(12, 20, 12, 18),
+            child: RideStatsGrid(
+              distanceKm: ride.distanceKm,
+              maxSpeedKmh: ride.maxSpeedKmh,
+              movingTimeSecs: ride.movingTimeSecs,
+              elevationM: ride.elevationM,
+              avgSpeedKmh: ride.avgSpeedKmh,
             ),
           ),
-          if (when != null || finished.elapsedSecs > 0)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: const BoxDecoration(
-                border: Border(top: BorderSide(color: AppColors.border)),
-              ),
-              child: Text(
-                [
-                  if (when != null) formatRideDate(when),
-                  if (finished.elapsedSecs > 0)
-                    'elapsed ${clock(finished.elapsedSecs)}',
-                ].join(' · '),
-                style: monoStyle(size: 11, tracking: 0),
-              ),
-            ),
         ],
       ),
     );
@@ -432,15 +496,15 @@ class _PostRideViewState extends ConsumerState<PostRideView> {
             const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         counterText: '',
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(8),
           borderSide: const BorderSide(color: AppColors.border),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(8),
           borderSide: const BorderSide(color: AppColors.border),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(8),
           borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
         ),
       );
@@ -623,18 +687,61 @@ class _PostRideViewState extends ConsumerState<PostRideView> {
     );
   }
 
-  /// Saving by itself, as the bottom bar says; then DISCARD or DONE.
+  /// Top right of the header: back to riding.
+  Widget _resumeButton(FinishedRide finished) {
+    return SizedBox(
+      height: 40,
+      child: OutlinedButton.icon(
+        // There from the start; it works once the ride has saved.
+        onPressed: finished.resume != null && finished.canResume
+            ? () => ref.read(rideRecorderProvider.notifier).resumeFinished()
+            : null,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: AppColors.foreground,
+          side: const BorderSide(color: AppColors.border),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        ),
+        icon: const Icon(Icons.play_arrow_rounded, size: 20),
+        label: const Text('Resume',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+      ),
+    );
+  }
+
+  /// At the end of the form, above DISCARD: on to sharing.
+  Widget _nextButton() {
+    return SizedBox(
+      width: double.infinity,
+      height: 56,
+      child: FilledButton(
+        onPressed: _openShare,
+        style: FilledButton.styleFrom(
+          backgroundColor: AppColors.primary,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        ),
+        child: Text('Next',
+            maxLines: 1,
+            style: displayStyle(
+                size: 17,
+                weight: FontWeight.w700,
+                color: AppColors.primaryForeground)),
+      ),
+    );
+  }
+
+  /// Saving by itself, as the bottom strip says; by hand when it can't.
   Widget _actions(FinishedRide finished) {
     final saved = finished.saved;
     final saving = finished.saving;
     final saveError = finished.saveError;
-    final shape =
-        RoundedRectangleBorder(borderRadius: BorderRadius.circular(16));
     // A short ride (an accidental START/FINISH) isn't saved by itself.
     final manual = saved == null && !saving && saveError == null;
 
     final (IconData icon, Color color, String status) = saveError != null
-        ? (Icons.error_outline, Colors.redAccent, saveError)
+        ? (Icons.error_outline, AppColors.danger, saveError)
         : saving
             ? (
                 Icons.cloud_upload_outlined,
@@ -651,169 +758,79 @@ class _PostRideViewState extends ConsumerState<PostRideView> {
                     ? (
                         Icons.check_circle,
                         AppColors.primary,
-                        'Saved to your profile. Changes save as you go.'
+                        'Saved to your profile.'
                       )
                     : (
                         Icons.cloud_off_outlined,
                         AppColors.mutedForeground,
-                        'Saved on this phone. It uploads when you\'re online.'
+                        'No connection. It\'s saved on this phone and will '
+                            'upload as soon as you\'re back online.'
                       );
+    // Only "saved" goes away; anything still to do stays.
+    final uploaded = saveError == null && saved != null && saved.synced;
 
-    Widget label(String text) => FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(text, maxLines: 1, style: displayStyle(size: 18)),
-        );
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
-      decoration: const BoxDecoration(
-        color: AppColors.background,
-        border: Border(top: BorderSide(color: AppColors.border)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Row(
-              children: [
-                saving
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2))
-                    : Icon(icon, size: 16, color: color),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(status,
-                      style: TextStyle(
-                          fontSize: 13,
-                          color: saveError != null
-                              ? Colors.redAccent
-                              : AppColors.mutedForeground)),
-                ),
-              ],
-            ),
-          ),
-          Row(
-            children: [
-              SizedBox(
-                height: 56,
-                width: 56,
-                child: OutlinedButton(
-                  onPressed: _openShare,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.foreground,
-                    side: const BorderSide(color: AppColors.border),
-                    padding: EdgeInsets.zero,
-                    shape: shape,
-                  ),
-                  child: const Icon(Icons.ios_share,
-                      size: 20, semanticLabel: 'Share'),
-                ),
+    // Fades, then folds away, two seconds after it's saved.
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: uploaded && _savedNoteGone
+          ? const SizedBox(width: double.infinity)
+          : Container(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+              decoration: const BoxDecoration(
+                color: AppColors.background,
+                border: Border(top: BorderSide(color: AppColors.border)),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: SizedBox(
-                  height: 56,
-                  child: OutlinedButton(
-                    onPressed: saving ? null : _delete,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFC92A2A),
-                      side: const BorderSide(color: AppColors.border),
-                      shape: shape,
-                    ),
-                    child: DefaultTextStyle.merge(
-                      style: const TextStyle(color: Color(0xFFC92A2A)),
-                      child: label('DISCARD'),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 3,
-                child: SizedBox(
-                  height: 56,
-                  child: FilledButton(
-                    onPressed: saveError != null || manual
-                        ? () {
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 250),
+                opacity: uploaded && _savedNoteFading ? 0 : 1,
+                onEnd: () {
+                  if (_savedNoteFading && !_savedNoteGone) {
+                    setState(() => _savedNoteGone = true);
+                  }
+                },
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Row(
+                    children: [
+                      saving
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                          : Icon(icon, size: 16, color: color),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(status,
+                            style: TextStyle(
+                                fontSize: 13,
+                                color: saveError != null
+                                    ? AppColors.danger
+                                    : AppColors.mutedForeground)),
+                      ),
+                      // Saving by hand, when it hasn't saved by itself.
+                      if (saveError != null || manual)
+                        TextButton(
+                          onPressed: () {
                             hideKeyboard();
                             _finished.save();
                             _celebrate();
-                          }
-                        : () {
-                            hideKeyboard();
-                            _finished.close();
                           },
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      shape: shape,
-                    ),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                          saveError != null
-                              ? 'TRY AGAIN'
-                              : manual
-                                  ? 'SAVE RIDE'
-                                  : 'DONE',
-                          maxLines: 1,
-                          style: displayStyle(
-                              size: 18, color: AppColors.primaryForeground)),
-                    ),
+                          child: Text(
+                              saveError != null ? 'Try again' : 'Save ride',
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                    ],
                   ),
                 ),
               ),
-            ],
-          ),
-        ],
-      ),
+            ),
     );
   }
 }
 
-/// RESUME, next to the header: carries on recording the same ride.
-class _ResumeBanner2 extends StatelessWidget {
-  const _ResumeBanner2({required this.onResume});
-
-  final VoidCallback onResume;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.fromLTRB(14, 0, 10, 0),
-      decoration: BoxDecoration(
-        color: AppColors.accent,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: AppColors.primary.withValues(alpha: 0.55),
-        ),
-      ),
-      child: FilledButton.icon(
-        onPressed: onResume,
-        icon:
-            Icon(Icons.play_arrow_rounded, size: 18, color: AppColors.primary),
-        label: Text(
-          'RESUME',
-          style: displayStyle(size: 15, color: AppColors.primary),
-        ),
-        style: FilledButton.styleFrom(
-          backgroundColor: Colors.transparent,
-          foregroundColor: Colors.white,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          shape: const StadiumBorder(),
-          elevation: 0,
-        ),
-      ),
-    );
-  }
-}
-
-/// One tile in the photos row: 4:5, with a label under it and an optional
-/// corner control.
 class _MediaTile extends StatelessWidget {
   const _MediaTile({
     super.key,
@@ -1001,7 +1018,7 @@ class _BikeOption extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        _BikeThumb(bike.photoUrl),
+        _BikeThumb(bike.photoUrl, kind: bike.kind),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
@@ -1031,27 +1048,27 @@ class _BikeOption extends StatelessWidget {
 }
 
 class _BikeThumb extends StatelessWidget {
-  const _BikeThumb(this.url);
+  const _BikeThumb(this.url, {this.kind = VehicleKind.bike});
 
   final String? url;
+  final VehicleKind kind;
 
   @override
   Widget build(BuildContext context) {
-    const placeholder = ColoredBox(
+    final placeholder = ColoredBox(
       color: AppColors.panel,
       child: Center(
-        child:
-            Icon(Icons.two_wheeler, size: 20, color: AppColors.mutedForeground),
+        child: Icon(kind.icon, size: 20, color: AppColors.mutedForeground),
       ),
     );
     return ClipRRect(
       borderRadius: BorderRadius.circular(8),
       child: SizedBox(
-        width: 48,
-        height: 36,
+        width: 36,
+        height: 48,
         child: url == null
             ? placeholder
-            : NetworkPhoto(url!, fallback: placeholder),
+            : BikePhoto(url: url!, fallback: placeholder),
       ),
     );
   }

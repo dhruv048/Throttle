@@ -1,15 +1,17 @@
 import 'package:flutter/foundation.dart';
+import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/models.dart';
 import '../services/db_log.dart';
+import '../services/media_placement.dart';
+import 'postgrest_errors.dart';
 
 /// A ride's journal: the rider's words about it, and photos and videos
 /// pinned along its route. Only for rides that have uploaded.
 class JournalRepository {
-  JournalRepository({SupabaseClient? client})
-      : _client = client ?? Supabase.instance.client;
+  JournalRepository({required SupabaseClient client}) : _client = client;
 
   final SupabaseClient _client;
 
@@ -37,6 +39,26 @@ class JournalRepository {
 
   static bool isVideo(String extension) =>
       contentType(extension)?.startsWith('video/') ?? false;
+
+  /// What a journal takes, for telling the rider what was skipped.
+  static const takes = 'photos and videos up to ${maxBytes ~/ (1024 * 1024)} '
+      'MB: JPEG, PNG, HEIC, MP4, MOV';
+
+  /// [file], read and placed on [track] where it says it was taken; null if
+  /// a journal can't take it (its kind or size: [takes]).
+  static Future<PickedMedia?> prepare(
+      XFile file, List<TrackPoint> track) async {
+    final ext = extensionFor(file.name, file.mimeType);
+    if (ext == null) return null;
+    final bytes = await file.readAsBytes();
+    if (bytes.length > maxBytes) return null;
+    final meta = isVideo(ext) ? const PhotoMeta() : readPhotoMeta(bytes);
+    final place = placeOnRoute(track,
+        lat: meta.lat, lng: meta.lng, takenAt: meta.takenAt);
+    final at = place == null ? null : track[place.index];
+    return PickedMedia(bytes, ext,
+        lat: at?.lat, lng: at?.lng, takenAt: meta.takenAt);
+  }
 
   /// The extension to store a picked file with ([name], else [mimeType]),
   /// or null if it isn't a kind a journal takes.
@@ -160,7 +182,7 @@ class JournalRepository {
       return RideMedia.fromJson(Map<String, dynamic>.from(row));
     } on PostgrestException catch (e) {
       // Another upload of the same queued file got there first.
-      if (name != null && e.code == '23505') {
+      if (name != null && e.isDuplicate) {
         final existing = await _client
             .from('ride_media')
             .select()
@@ -234,4 +256,21 @@ class JournalRepository {
       // An orphaned file is harmless.
     }
   }
+}
+
+/// A photo or video picked for a ride, ready to go into its journal.
+@immutable
+class PickedMedia {
+  const PickedMedia(this.bytes, this.extension,
+      {this.lat, this.lng, this.takenAt});
+
+  final Uint8List bytes;
+  final String extension;
+
+  /// Where on the route it goes; null if it doesn't say where it was taken.
+  final double? lat;
+  final double? lng;
+  final DateTime? takenAt;
+
+  bool get placed => lat != null && lng != null;
 }

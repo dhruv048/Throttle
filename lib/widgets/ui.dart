@@ -26,6 +26,18 @@ class CapitalizeFirstFormatter extends TextInputFormatter {
   }
 }
 
+/// Keeps what's typed in lowercase (usernames).
+class LowerCaseTextFormatter extends TextInputFormatter {
+  const LowerCaseTextFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(
+      TextEditingValue oldValue, TextEditingValue newValue) {
+    return newValue.copyWith(
+        text: newValue.text.toLowerCase(), selection: newValue.selection);
+  }
+}
+
 /// A dashed rounded-rectangle outline, for "add something" slots.
 class DashedRRectPainter extends CustomPainter {
   const DashedRRectPainter({this.radius = 16});
@@ -64,19 +76,11 @@ void hideKeyboard() => FocusManager.instance.primaryFocus?.unfocus();
 class PageHeader extends StatelessWidget {
   const PageHeader({
     super.key,
-    required this.eyebrow,
     required this.title,
-    this.titleSpan,
-    this.titleWidget,
     this.right,
   });
 
-  final String eyebrow;
   final String title;
-  final InlineSpan? titleSpan;
-
-  /// Replaces the title text entirely (e.g. a loading skeleton).
-  final Widget? titleWidget;
   final Widget? right;
 
   @override
@@ -85,23 +89,10 @@ class PageHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
       child: RiseIn(
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    eyebrow.toUpperCase(),
-                    style: labelMono(size: 11).copyWith(letterSpacing: 2.75),
-                  ),
-                  const SizedBox(height: 4),
-                  titleWidget ??
-                      (titleSpan != null
-                          ? Text.rich(titleSpan!, style: displayStyle(size: 34))
-                          : Text(title, style: displayStyle(size: 34))),
-                ],
-              ),
+              child: Text(title, style: displayStyle(size: 34)),
             ),
             if (right != null) right!,
           ],
@@ -112,10 +103,9 @@ class PageHeader extends StatelessWidget {
 }
 
 class RiseIn extends StatefulWidget {
-  const RiseIn({super.key, required this.child, this.delay = Duration.zero});
+  const RiseIn({super.key, required this.child});
 
   final Widget child;
-  final Duration delay;
 
   @override
   State<RiseIn> createState() => _RiseInState();
@@ -125,7 +115,6 @@ class _RiseInState extends State<RiseIn> with SingleTickerProviderStateMixin {
   late final AnimationController _c;
   late final Animation<double> _opacity;
   late final Animation<Offset> _offset;
-  Timer? _start;
 
   @override
   void initState() {
@@ -136,13 +125,11 @@ class _RiseInState extends State<RiseIn> with SingleTickerProviderStateMixin {
         CurvedAnimation(parent: _c, curve: const Cubic(0.32, 0.72, 0, 1));
     _offset = Tween<Offset>(begin: const Offset(0, 0.06), end: Offset.zero)
         .animate(_opacity);
-    // Cancelled if it goes away first, so no timer outlives it.
-    _start = Timer(widget.delay, _c.forward);
+    _c.forward();
   }
 
   @override
   void dispose() {
-    _start?.cancel();
     _c.dispose();
     super.dispose();
   }
@@ -154,6 +141,24 @@ class _RiseInState extends State<RiseIn> with SingleTickerProviderStateMixin {
       child: SlideTransition(position: _offset, child: widget.child),
     );
   }
+}
+
+/// A field's label in the sign-up look: small, sentence case, muted.
+const softFieldLabel = TextStyle(
+    fontSize: 13, fontWeight: FontWeight.w500, color: AppColors.mutedForeground);
+
+/// How round [AppCard]s are below it, for a page that wants its own
+/// (16 without one).
+class CardRadius extends InheritedWidget {
+  const CardRadius({super.key, required this.radius, required super.child});
+
+  final double radius;
+
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<CardRadius>()?.radius ?? 16;
+
+  @override
+  bool updateShouldNotify(CardRadius old) => old.radius != radius;
 }
 
 class AppCard extends StatelessWidget {
@@ -176,7 +181,7 @@ class AppCard extends StatelessWidget {
       clipBehavior: clip ? Clip.antiAlias : Clip.none,
       decoration: BoxDecoration(
         color: AppColors.card,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(CardRadius.of(context)),
         border: Border.all(
           color: highlight
               ? AppColors.primary.withValues(alpha: 0.4)
@@ -205,30 +210,6 @@ class LabelMono extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Text(text.toUpperCase(), style: labelMono(color: color));
-  }
-}
-
-class StatBlock extends StatelessWidget {
-  const StatBlock(
-      {super.key,
-      required this.value,
-      required this.label,
-      this.valueSize = 24});
-
-  final String value;
-  final String label;
-  final double valueSize;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(value, style: displayStyle(size: valueSize)),
-        const SizedBox(height: 4),
-        LabelMono(label),
-      ],
-    );
   }
 }
 
@@ -281,10 +262,15 @@ class SheenButton extends StatefulWidget {
     required this.child,
     required this.onTap,
     this.radius = 16,
+    this.foreground,
   });
 
   final Widget child;
   final VoidCallback onTap;
+
+  /// Drawn over [child] and above the light (e.g. a button the glint passes
+  /// behind), filling the same box.
+  final Widget? foreground;
 
   /// Corner radius of [child], so the light stays on its surface.
   final double radius;
@@ -364,6 +350,8 @@ class _SheenButtonState extends State<SheenButton>
                   child: CustomPaint(painter: _GlintPainter(_glint, radius)),
                 ),
               ),
+              if (widget.foreground != null)
+                Positioned.fill(child: IgnorePointer(child: widget.foreground)),
             ],
           ),
         ),
@@ -452,4 +440,189 @@ class _GlintPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _GlintPainter old) =>
       old.progress != progress || old.radius != radius;
+}
+
+/// A plain note in place of a list's content (loading failed, nothing yet).
+class TabMessage extends StatelessWidget {
+  const TabMessage(this.text, {super.key, this.icon, this.title});
+
+  final String text;
+  final IconData? icon;
+  final String? title;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppCard(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        children: [
+          if (icon != null) ...[
+            Container(
+              width: 44,
+              height: 44,
+              decoration: const BoxDecoration(
+                  color: AppColors.accent, shape: BoxShape.circle),
+              child: Icon(icon, color: AppColors.primary),
+            ),
+            const SizedBox(width: 14),
+          ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (title != null) ...[
+                  Text(title!, style: displayStyle(size: 18)),
+                  const SizedBox(height: 4),
+                ],
+                Text(text,
+                    style: const TextStyle(
+                        fontSize: 14,
+                        height: 1.35,
+                        color: AppColors.mutedForeground)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Asks the rider to confirm [action] (Cancel, or [action]); true if they
+/// do.
+Future<bool> confirm(BuildContext context,
+    {required String title, String? message, required String action}) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      content: message == null ? null : Text(message),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel')),
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, true), child: Text(action)),
+      ],
+    ),
+  );
+  return ok ?? false;
+}
+
+/// A choice of a few [options] side by side, the picked one raised on a
+/// white pill.
+class SegmentedPills<T> extends StatelessWidget {
+  const SegmentedPills({
+    super.key,
+    required this.options,
+    required this.value,
+    required this.onChanged,
+    required this.label,
+    this.icon,
+  });
+
+  final List<T> options;
+  final T value;
+  final ValueChanged<T> onChanged;
+  final String Function(T option) label;
+  final IconData Function(T option)? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: AppColors.panel,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          for (final option in options)
+            Expanded(child: _segment(option, on: option == value)),
+        ],
+      ),
+    );
+  }
+
+  Widget _segment(T option, {required bool on}) {
+    final icon = this.icon;
+    return Semantics(
+      button: true,
+      selected: on,
+      child: GestureDetector(
+        onTap: () => onChanged(option),
+        behavior: HitTestBehavior.opaque,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          decoration: BoxDecoration(
+            color: on ? AppColors.card : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
+            boxShadow: on
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.08),
+                      blurRadius: 6,
+                      offset: const Offset(0, 1),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (icon != null) ...[
+                Icon(icon(option),
+                    size: 16,
+                    color: on ? AppColors.primary : AppColors.mutedForeground),
+                const SizedBox(width: 6),
+              ],
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label(option),
+                    maxLines: 1,
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: on
+                            ? AppColors.foreground
+                            : AppColors.mutedForeground),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Asks for the next page ([onLoadMore]) as [child]'s list nears its end.
+class LoadMoreOnScroll extends StatelessWidget {
+  const LoadMoreOnScroll(
+      {super.key, required this.onLoadMore, required this.child});
+
+  final VoidCallback onLoadMore;
+  final Widget child;
+
+  /// How close to the end, in pixels, before the next page is asked for.
+  static const _ahead = 600.0;
+
+  @override
+  Widget build(BuildContext context) {
+    return NotificationListener<ScrollNotification>(
+      onNotification: (n) {
+        if (n.metrics.axis == Axis.vertical && n.metrics.extentAfter < _ahead) {
+          onLoadMore();
+        }
+        return false;
+      },
+      child: child,
+    );
+  }
 }

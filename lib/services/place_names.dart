@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../config/app_identity.dart';
 import '../models/models.dart';
 
 /// Names the place at a point ("Nagarkot", "Pokhara"): the village, town or
@@ -20,7 +21,7 @@ class PlaceNames {
   /// When the next request may go out.
   Future<void> _turn = Future.value();
 
-  static const _userAgent = 'Throttle/1.0 (com.wheelsclub.wheelsclub)';
+  static const _userAgent = 'Throttle/1.0 ($appPackage)';
 
   /// The name of the place at [lat], [lng], or null if it can't be found
   /// (offline, the sea, nowhere in particular).
@@ -87,16 +88,6 @@ class PlaceNames {
     final name = result['name'];
     return name is String && name.trim().isNotEmpty ? name.trim() : null;
   }
-}
-
-/// "Bhaktapur → Nagarkot", "Around Pokhara", "To Nagarkot": where a ride
-/// went, as far as its place names are known. Null if neither is.
-String? placesLine(String? start, String? end) {
-  if (start == null && end == null) return null;
-  if (start == null) return 'To $end';
-  if (end == null) return 'From $start';
-  if (start == end) return 'Around $start';
-  return '$start → $end';
 }
 
 /// Names the places [flags] reached that have no name yet (rides from

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The launch splash's background: the cream behind the Throttle
+         wordmark (store/FullNameIcon.png). -->
+    <color name="splash_background">#FDFCF5</color>
+</resources>

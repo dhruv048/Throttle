@@ -1,7 +1,7 @@
 name: throttle
 description: The social home for motorcycle riders.
 publish_to: "none"
-version: 1.0.0+1
+version: 1.0.3+3
 
 environment:
   sdk: ">=3.5.0 <4.0.0"
@@ -24,7 +24,18 @@ dependencies:
   flutter_riverpod: ^3.4.3
   video_player: ^2.14.1
   http: ^1.6.0
+  url_launcher: ^6.3.0
   shared_preferences: ^2.5.5
+  purchases_flutter: ^11.0.4
+  # Pinned: 4.11+ pulls Firebase iOS SDK 12.15+, which needs Xcode 26
+  # (Swift tools 6.2). Xcode here is 16.2. Unpin after upgrading Xcode.
+  firebase_core: 4.10.0
+  # Matches firebase_core 4.10.0's native code (14 option fields); 7.1.0
+  # expects 15 and Firebase fails to start. Drop along with the pin above.
+  firebase_core_platform_interface: 7.0.1
+  firebase_messaging: ^16.0.0
+  sign_in_with_apple: ^8.2.0
+  crypto: ^3.0.8
 
 dev_dependencies:
   flutter_test:
@@ -33,5 +44,33 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    # The logo split into its orange T and its lettering, so each can be
+    # tinted to suit what it sits on (see ThrottleMark).
+    - assets/logos/layers/
+    # The sign-up page's animation: swap the file to change it.
+    - assets/login/
+    # The intro pages' pictures.
+    - assets/intro/
+    # Sign-up and sign-in art.
+    - assets/onboarding/
   shaders:
     - shaders/globe.frag
+  # Inter, bundled with every weight the app uses, so a plain TextStyle's
+  # fontWeight finds its own file (google_fonts registers each weight as a
+  # separate family, so bold there drew regular). SIL OFL: fonts/inter/OFL.txt.
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/inter/Inter-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/inter/Inter-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/inter/Inter-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/inter/Inter-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/inter/Inter-ExtraBold.ttf
+          weight: 800
+        - asset: assets/fonts/inter/Inter-Black.ttf
+          weight: 900

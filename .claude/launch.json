@@ -1,0 +1,30 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "throttle_landing",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "5180",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "../throttle_landing"
+      ],
+      "port": 5180
+    },
+    {
+      "name": "mockups",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "design/mockups",
+        "run",
+        "dev"
+      ],
+      "port": 5199
+    }
+  ]
+}

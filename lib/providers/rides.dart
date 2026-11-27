@@ -1,73 +1,72 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/models.dart';
 import '../services/achievements.dart';
+import '../services/data_changes.dart';
+import '../services/kept_rows.dart';
 import 'core.dart';
 import 'live.dart';
+import 'pages.dart';
 
-/// Rides the signed-in rider may see, newest first: the Home feed. Rides
-/// shared while it's open are added to the top as Realtime announces them.
-final homeFeedProvider =
-    AsyncNotifierProvider<HomeFeed, List<FeedItem>>(HomeFeed.new);
-
-class HomeFeed extends AsyncNotifier<List<FeedItem>> {
-  static const limit = 30;
-
-  @override
-  Future<List<FeedItem>> build() {
-    ref.watch(currentUserIdProvider);
-    ref.watch(ridesRevisionProvider);
-    ref.watch(followsRevisionProvider);
-    return ref.watch(rideRepositoryProvider).feed(limit: limit);
-  }
-
-  /// A ride someone just shared: add it to the top.
-  Future<void> rideAdded(String id) async {
-    if (state.value?.any((f) => f.ride.id == id) ?? true) return;
-    // The GPS track is written just after the ride row; give it a moment.
-    await Future<void>.delayed(const Duration(milliseconds: 1500));
-    var item = await _fetch(id);
-    if (item == null || !_insert(item)) return;
-    if (item.points.isEmpty) {
-      await Future<void>.delayed(const Duration(seconds: 4));
-      item = await _fetch(id);
-      if (item != null && item.points.isNotEmpty) _replace(item);
-    }
-  }
-
-  Future<FeedItem?> _fetch(String id) async {
-    if (!ref.mounted) return null;
-    try {
-      return await ref.read(rideRepositoryProvider).feedItem(id);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  bool _insert(FeedItem item) {
-    final feed = state.value;
-    if (!ref.mounted ||
-        feed == null ||
-        feed.any((f) => f.ride.id == item.ride.id)) {
-      return false;
-    }
-    state = AsyncData([item, ...feed].take(limit).toList());
-    return true;
-  }
-
-  void _replace(FeedItem item) {
-    final feed = state.value;
-    if (!ref.mounted || feed == null) return;
-    state =
-        AsyncData([for (final f in feed) f.ride.id == item.ride.id ? item : f]);
-  }
+/// A list of rides that drops any deleted (anywhere) while it's shown.
+mixin _DropsDeleted on PagedNotifier<FeedItem> {
+  void dropDeleted() => ref.listen(deletedRidesProvider, (_, deleted) {
+        final pages = state.value;
+        if (pages == null ||
+            !pages.items.any((f) => deleted.contains(f.ride.id))) {
+          return;
+        }
+        state = AsyncData(Pages(
+          [
+            for (final f in pages.items)
+              if (!deleted.contains(f.ride.id)) f,
+          ],
+          hasMore: pages.hasMore,
+          loadingMore: pages.loadingMore,
+        ));
+      });
 }
 
-/// The most-kudosed public rides of the last 30 days, for Discover.
-final popularRidesProvider = FutureProvider<List<FeedItem>>((ref) {
+/// Discover's popular rides (other riders' public rides, by kudos and
+/// how recent), a page at a time.
+final popularRidesProvider =
+    AsyncNotifierProvider<PopularRides, Pages<FeedItem>>(PopularRides.new);
+
+class PopularRides extends PagedNotifier<FeedItem> with _DropsDeleted {
+  @override
+  int get pageSize => 10;
+
+  /// Discover is a taste, not an archive.
+  @override
+  int get maxItems => 200;
+
+  @override
+  Object keyOf(FeedItem item) => item.ride.id;
+
+  @override
+  void watchSources() {
+    ref.watch(currentUserIdProvider);
+    dropDeleted();
+  }
+
+  @override
+  Future<List<FeedItem>> fetch({required int offset, required int limit}) => ref
+      .read(rideRepositoryProvider)
+      .popularPage(offset: offset, limit: limit);
+}
+
+/// Rides matching a search by title or place; searched again if one is
+/// deleted meanwhile.
+final rideSearchProvider = FutureProvider.autoDispose
+    .family<List<FeedItem>, String>((ref, query) async {
   ref.watch(currentUserIdProvider);
-  return ref.watch(rideRepositoryProvider).popular();
+  final found = await ref.watch(rideRepositoryProvider).search(query);
+  final deleted = ref.read(deletedRidesProvider);
+  ref.listen(deletedRidesProvider, (_, __) => ref.invalidateSelf());
+  return [
+    for (final f in found)
+      if (!deleted.contains(f.ride.id)) f,
+  ];
 });
 
 /// Rides saved on this phone for the signed-in rider that haven't uploaded.
@@ -79,128 +78,102 @@ final myPendingRidesProvider = FutureProvider<List<PendingRide>>((ref) {
 });
 
 /// Every ride the signed-in rider has uploaded (lightweight rows), for
-/// totals.
-final myRideHistoryProvider = FutureProvider<List<RideRecord>>((ref) {
-  ref.watch(currentUserIdProvider);
-  ref.watch(ridesRevisionProvider);
-  return ref.watch(rideRepositoryProvider).myRideHistory();
-});
+/// totals. When one of them is deleted elsewhere (another device), the
+/// rider's own lists and totals reload.
+///
+/// The first load each app run shows the copy kept on the phone at once
+/// (and offline), then the server's.
+final myRideHistoryProvider =
+    AsyncNotifierProvider<MyRideHistory, List<RideRecord>>(MyRideHistory.new);
 
-/// How many rides the signed-in rider has uploaded.
-final myRideCountProvider = FutureProvider<int>((ref) async {
-  ref.watch(ridesRevisionProvider);
-  final uid = ref.watch(currentUserIdProvider);
-  if (uid == null) return 0;
-  return ref.watch(rideRepositoryProvider).countForUser(uid);
-});
-
-/// The rider's uploaded rides loaded so far, newest first.
-@immutable
-class RidePages {
-  const RidePages(this.items,
-      {required this.hasMore, this.loadingMore = false});
-
-  final List<FeedItem> items;
-  final bool hasMore;
-  final bool loadingMore;
+class MyRideHistory extends AsyncNotifier<List<RideRecord>> {
+  @override
+  Future<List<RideRecord>> build() async {
+    final uid = ref.watch(currentUserIdProvider);
+    ref.watch(ridesRevisionProvider);
+    final rides = ref.watch(rideRepositoryProvider);
+    ref.listen(deletedRidesProvider, (_, deleted) {
+      final ids = {for (final r in state.value ?? const <RideRecord>[]) r.id};
+      if (deleted.any(ids.contains)) ref.read(dataChangesProvider).rides();
+    });
+    return keptFirst(
+      key: 'history:$uid',
+      kept: rides.keptRideHistory,
+      fresh: rides.myRideHistory,
+      stillShowing: (copy) => ref.mounted && identical(state.value, copy),
+      onFresh: (value) => state = AsyncData(value),
+    );
+  }
 }
 
 /// The signed-in rider's own uploaded rides, newest first, a page at a time.
-final myRidesProvider = AsyncNotifierProvider<MyRides, RidePages>(MyRides.new);
+final myRidesProvider =
+    AsyncNotifierProvider<MyRides, Pages<FeedItem>>(MyRides.new);
 
-class MyRides extends AsyncNotifier<RidePages> {
-  static const pageSize = 20;
+class MyRides extends PagedNotifier<FeedItem> with _DropsDeleted {
+  @override
+  int get pageSize => 20;
 
   @override
-  Future<RidePages> build() async {
+  Object keyOf(FeedItem item) => item.ride.id;
+
+  @override
+  void watchSources() {
     ref.watch(currentUserIdProvider);
     ref.watch(ridesRevisionProvider);
-    final page =
-        await ref.watch(rideRepositoryProvider).myRides(limit: pageSize);
-    return RidePages(page, hasMore: page.length == pageSize);
+    dropDeleted();
   }
 
-  Future<void> loadMore() async {
-    final current = state.value;
-    if (state.isLoading ||
-        current == null ||
-        !current.hasMore ||
-        current.loadingMore) {
-      return;
-    }
-    final loading = RidePages(current.items, hasMore: true, loadingMore: true);
-    state = AsyncData(loading);
-    try {
-      final page = await ref
-          .read(rideRepositoryProvider)
-          .myRides(offset: current.items.length, limit: pageSize);
-      // Reloaded meanwhile: this page belongs to the old list.
-      if (!ref.mounted || !identical(state.value, loading)) return;
-      state = AsyncData(RidePages([...current.items, ...page],
-          hasMore: page.length == pageSize));
-    } catch (_) {
-      // Keep what we have; "Load more" stays for a retry.
-      if (ref.mounted && identical(state.value, loading)) {
-        state = AsyncData(current);
-      }
-    }
-  }
+  @override
+  Future<List<FeedItem>> fetch({required int offset, required int limit}) =>
+      ref.read(rideRepositoryProvider).myRides(offset: offset, limit: limit);
+
+  @override
+  String? get keptKey => 'my_rides:${ref.read(currentUserIdProvider)}';
+
+  @override
+  Future<List<FeedItem>?> keptFirstPage() =>
+      ref.read(rideRepositoryProvider).keptMyRides();
 }
 
 /// A rider's rides that the signed-in rider may see, newest first, a page at
 /// a time: more show once they follow the rider (followers-only rides).
 final riderRidesProvider = AsyncNotifierProvider.autoDispose
-    .family<RiderRides, RidePages, String>(RiderRides.new);
+    .family<RiderRides, Pages<FeedItem>, String>(RiderRides.new);
 
-class RiderRides extends AsyncNotifier<RidePages> {
+class RiderRides extends PagedNotifier<FeedItem> with _DropsDeleted {
   RiderRides(this.riderId);
 
   final String riderId;
-  static const pageSize = 20;
 
   @override
-  Future<RidePages> build() async {
+  int get pageSize => 20;
+
+  @override
+  Object keyOf(FeedItem item) => item.ride.id;
+
+  @override
+  void watchSources() {
     ref.watch(currentUserIdProvider);
     ref.watch(ridesRevisionProvider);
     ref.watch(followsRevisionProvider);
-    final page = await ref
-        .watch(rideRepositoryProvider)
-        .ridesForUser(riderId, limit: pageSize);
-    return RidePages(page, hasMore: page.length == pageSize);
+    dropDeleted();
   }
 
-  Future<void> loadMore() async {
-    final current = state.value;
-    if (state.isLoading ||
-        current == null ||
-        !current.hasMore ||
-        current.loadingMore) {
-      return;
-    }
-    final loading = RidePages(current.items, hasMore: true, loadingMore: true);
-    state = AsyncData(loading);
-    try {
-      final page = await ref
-          .read(rideRepositoryProvider)
-          .ridesForUser(riderId, offset: current.items.length, limit: pageSize);
-      if (!ref.mounted || !identical(state.value, loading)) return;
-      state = AsyncData(RidePages([...current.items, ...page],
-          hasMore: page.length == pageSize));
-    } catch (_) {
-      if (ref.mounted && identical(state.value, loading)) {
-        state = AsyncData(current);
-      }
-    }
-  }
+  @override
+  Future<List<FeedItem>> fetch({required int offset, required int limit}) => ref
+      .read(rideRepositoryProvider)
+      .ridesForUser(riderId, offset: offset, limit: limit);
 }
 
-/// How many of a rider's rides the signed-in rider may see.
-final riderRideCountProvider =
-    FutureProvider.autoDispose.family<int, String>((ref, riderId) {
+/// A rider's rides the signed-in rider may see: how many, total km and
+/// top speed.
+final riderStatsProvider = FutureProvider.autoDispose
+    .family<({int rides, double km, double topKmh}), String>((ref, riderId) {
   ref.watch(currentUserIdProvider);
   ref.watch(ridesRevisionProvider);
   ref.watch(followsRevisionProvider);
-  return ref.watch(rideRepositoryProvider).countForUser(riderId);
+  return ref.watch(rideRepositoryProvider).statsForUser(riderId);
 });
 
 /// An uploaded ride's full GPS track (lists only load a preview of it).
@@ -218,3 +191,49 @@ final leaderboardProvider = FutureProvider<List<RiderStanding>>((ref) {
   ref.watch(followsRevisionProvider);
   return ref.watch(rideRepositoryProvider).leaderboard();
 });
+
+/// The flags a rider's rides planted, of the rides the signed-in rider may
+/// see, newest first.
+final riderFlagsProvider =
+    FutureProvider.autoDispose.family<List<RideFlag>, String>((ref, riderId) {
+  ref.watch(currentUserIdProvider);
+  ref.watch(ridesRevisionProvider);
+  ref.watch(followsRevisionProvider);
+  return ref.watch(rideRepositoryProvider).flagsForUser(riderId);
+});
+
+/// This rider's kudos on rides: shown on every card at once (through
+/// [rideCountersProvider]), undone if the server refuses.
+final kudosProvider = NotifierProvider<Kudos, void>(Kudos.new);
+
+class Kudos extends Notifier<void> {
+  final _busy = <String>{};
+
+  @override
+  void build() {
+    ref.watch(currentUserIdProvider);
+    _busy.clear();
+  }
+
+  /// Gives (or takes back) kudos on [item], as it's currently shown.
+  Future<void> toggle(FeedItem item) async {
+    final id = item.ride.id;
+    if (item.pending || !_busy.add(id)) return;
+    final counters = ref.read(rideCountersProvider.notifier);
+    final before = ref.read(rideCountersProvider)[id];
+    final liked = !item.likedByMe;
+    counters.apply(RideUpdate(
+      id: id,
+      likedByMe: liked,
+      kudosCount: item.ride.kudosCount + (liked ? 1 : -1),
+    ));
+    try {
+      final rides = ref.read(rideRepositoryProvider);
+      liked ? await rides.giveKudos(id) : await rides.removeKudos(id);
+    } catch (_) {
+      if (ref.mounted) counters.restore(id, before);
+    } finally {
+      _busy.remove(id);
+    }
+  }
+}

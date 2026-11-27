@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../pro/pro.dart';
+import '../pro/upgrade.dart';
 import '../providers/rider.dart';
 import '../theme.dart';
 import 'skeleton.dart';
@@ -32,6 +34,13 @@ class _FollowButtonState extends ConsumerState<FollowButton> {
 
   Future<void> _toggle() async {
     if (_busy || !ref.read(followingProvider).hasValue) return;
+    // Throttle Pro: following is Pro; unfollowing never is.
+    final following =
+        ref.read(followingProvider).value?.contains(widget.riderId) ?? false;
+    if (!following && !ref.read(isProProvider)) {
+      await showUpgradeSheet(context, ProFeature.follow);
+      return;
+    }
     setState(() => _busy = true);
     try {
       await ref.read(followingProvider.notifier).toggle(widget.riderId);

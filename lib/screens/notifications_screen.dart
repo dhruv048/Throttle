@@ -11,14 +11,17 @@ import '../widgets/follow_button.dart';
 import '../widgets/rider_avatar.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/ui.dart';
-import 'ride_detail_screen.dart';
-import 'rider_profile_screen.dart';
+import '../providers/ride_actions.dart';
+import '../routes.dart';
 
-/// Kudos on the rider's rides and new followers, newest first. Opening it
-/// marks them all read; the ones that were new stay marked "new" while it's
-/// open.
+/// Fires on the rider's rides and new followers, newest first: a tab of the
+/// Shell, kept alive. Opening the tab marks them all read; the ones that
+/// were new stay marked "new" while it's open.
 class NotificationsScreen extends ConsumerStatefulWidget {
   const NotificationsScreen({super.key});
+
+  static Future<void> refresh(WidgetRef ref) =>
+      refreshAll(ref, [notificationsProvider.future]);
 
   @override
   ConsumerState<NotificationsScreen> createState() =>
@@ -29,18 +32,31 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
   /// Unread when the screen opened.
   Set<String>? _new;
 
+  bool get _visible => ref.read(currentTabProvider) == AppTab.notifications;
+
   @override
   void initState() {
     super.initState();
-    ref.listenManual(notificationsProvider, (_, next) {
-      final list = next.value;
-      if (list == null || _new != null) return;
-      setState(() => _new = {
-            for (final n in list)
-              if (n.unread) n.id
-          });
-      if (_new!.isNotEmpty) _markRead();
-    }, fireImmediately: true);
+    // A tab that stays alive: what's "new" is decided, and everything marked
+    // read, each time the tab is opened, not when the app starts.
+    ref.listenManual(currentTabProvider, (previous, next) {
+      if (next == AppTab.notifications) {
+        _begin(ref.read(notificationsProvider).value);
+      } else if (previous == AppTab.notifications) {
+        setState(() => _new = null);
+      }
+    });
+    ref.listenManual(notificationsProvider, (_, next) => _begin(next.value),
+        fireImmediately: true);
+  }
+
+  void _begin(List<AppNotification>? list) {
+    if (list == null || _new != null || !_visible) return;
+    setState(() => _new = {
+          for (final n in list)
+            if (n.unread) n.id
+        });
+    if (_new!.isNotEmpty) _markRead();
   }
 
   Future<void> _markRead() async {
@@ -57,20 +73,10 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
         openRiderProfile(context, n.actor);
       case NotificationKind.kudos:
         final rideId = n.rideId;
-        final item = rideId == null
-            ? null
-            : await ref
-                .read(rideRepositoryProvider)
-                .feedItem(rideId)
-                .catchError((Object _) => null);
-        if (!mounted) return;
-        if (item == null) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-              content: Text('That ride isn\'t available any more.')));
-          return;
-        }
-        Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => RideDetailScreen(item: item)));
+        await openRideFound(context, () async {
+          if (rideId == null) return null;
+          return ref.read(rideActionsProvider).byId(rideId);
+        });
     }
   }
 
@@ -84,23 +90,24 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(
-        backgroundColor: AppColors.background,
-        title: Text('Notifications', style: displayStyle(size: 20)),
-      ),
       body: RefreshIndicator(
-        onRefresh: () => refreshAll(ref, [notificationsProvider.future]),
+        onRefresh: () => NotificationsScreen.refresh(ref),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+          padding: EdgeInsets.fromLTRB(
+              20, 8, 20, MediaQuery.paddingOf(context).bottom + 24),
           children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 16, bottom: 16),
+              child: Text('Notifications', style: displayStyle(size: 34)),
+            ),
             if (list == null && state.isLoading)
               for (var i = 0; i < 5; i++) const PersonRowSkeleton()
             else if (list == null)
               _message('Couldn\'t load notifications. Pull down to retry.')
             else if (list.isEmpty)
-              _message('Nothing yet. When riders give kudos on your rides or '
-                  'follow you, you\'ll see it here.')
+              _message('Nothing yet. When riders drop a fire on your rides '
+                  'or follow you, you\'ll see it here.')
             else ...[
               if (newOnes!.isNotEmpty) ...[
                 const LabelMono('New', color: AppColors.primary),
@@ -121,15 +128,16 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
   }
 
   Widget _row(AppNotification n, {required bool isNew}) {
-    final name = n.actor.displayName ?? n.actor.username ?? 'A rider';
+    final name = n.actor.name ?? 'A rider';
     const bold = TextStyle(fontWeight: FontWeight.w600);
     final text = switch (n.kind) {
       NotificationKind.kudos => TextSpan(children: [
           TextSpan(text: name, style: bold),
-          const TextSpan(text: ' gave kudos on '),
+          const TextSpan(text: ' dropped a fire on '),
           n.rideTitle != null
               ? TextSpan(text: n.rideTitle, style: bold)
               : const TextSpan(text: 'your ride'),
+          const TextSpan(text: '.'),
         ]),
       NotificationKind.follow => TextSpan(children: [
           TextSpan(text: name, style: bold),
@@ -159,7 +167,10 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    RiderAvatar(initials: n.actor.initials, size: 40),
+                    RiderAvatar(
+                        initials: n.actor.initials,
+                        photoUrl: n.actor.avatarUrl,
+                        size: 40),
                     Positioned(
                       right: -4,
                       bottom: -4,
@@ -174,7 +185,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
                         ),
                         child: Icon(
                           n.kind == NotificationKind.kudos
-                              ? Icons.favorite
+                              ? Icons.local_fire_department
                               : Icons.person_add_alt_1,
                           size: 10,
                           color: Colors.white,

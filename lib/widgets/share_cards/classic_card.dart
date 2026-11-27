@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import '../../format.dart';
 import '../../models/models.dart';
 import '../../theme.dart';
-import '../share_card.dart';
+import 'design.dart';
+import '../throttle_mark.dart';
+import 'kit.dart';
 import '../track_shape.dart';
 import '../../units.dart';
 
@@ -24,7 +26,7 @@ class ClassicCard extends StatelessWidget {
     final r = item.ride;
     final units = context.units;
     final isMap = showsMap(item, design);
-    final showTrace = !isMap && item.points.length >= 2;
+    final showTrace = !isMap && item.hasTrack;
 
     return Stack(
       fit: StackFit.expand,
@@ -60,8 +62,7 @@ class ClassicCard extends StatelessWidget {
           right: 18,
           child: Row(
             children: [
-              Text('THROTTLE',
-                  style: displayStyle(size: 18, color: Colors.white)),
+              const ThrottleMark(size: 15),
               const Spacer(),
               if (item.dateText != null)
                 Text(
@@ -134,7 +135,7 @@ class ClassicCard extends StatelessWidget {
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.end,
                           children: [
-                            const Icon(Icons.two_wheeler,
+                            Icon(item.vehicleIcon,
                                 size: 14, color: Colors.white),
                             const SizedBox(width: 6),
                             Flexible(

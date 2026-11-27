@@ -16,3 +16,13 @@ major_version = 15
 [studio]
 enabled = true
 port = 54323
+
+# RevenueCat sends its own Authorization header (checked by the function),
+# not a Supabase token.
+[functions.revenuecat-webhook]
+verify_jwt = false
+
+# The notifications trigger calls this with the project's secret key
+# (sb_secret_..., from Vault), which isn't a JWT; the function checks it.
+[functions.send-push]
+verify_jwt = false

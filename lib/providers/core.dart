@@ -1,30 +1,32 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../repositories/bike_repository.dart';
+import '../repositories/feedback_repository.dart';
 import '../repositories/journal_repository.dart';
 import '../repositories/notification_repository.dart';
 import '../repositories/profile_repository.dart';
 import '../repositories/ride_repository.dart';
 import '../services/auth_service.dart';
+import '../services/kept_rows.dart';
 import '../services/local_ride_store.dart';
+import '../services/phone_files.dart';
 import '../services/place_names.dart';
 import '../services/realtime_service.dart';
 import '../services/ride_sync_service.dart';
 import 'live.dart';
+import 'session.dart';
 
-// The app's services and the signed-in session. Every other provider builds
-// on these, so tests can swap any of them with an override.
+export 'session.dart';
 
-/// Riverpod retries failing providers by default. Screens here say what
-/// failed and reload on pull-to-refresh, tab switch and resume instead.
-Duration? noRetry(int retryCount, Object error) => null;
-
-final supabaseClientProvider =
-    Provider<SupabaseClient>((ref) => Supabase.instance.client);
+// The app's services, on top of the signed-in session. Every other provider
+// builds on these, so tests can swap any of them with an override.
 
 final localRideStoreProvider =
-    Provider<LocalRideStore>((ref) => LocalRideStore());
+    Provider<LocalRideStore>((ref) => LocalRideStore(DiskFiles()));
+
+/// The rider's own data as last loaded, so pages needn't wait for the
+/// server (or a connection) to show it.
+final keptRowsProvider = Provider<KeptRows>((ref) => KeptRows(DiskFiles()));
 
 /// Names places from coordinates (where rides set off from and reached).
 final placeNamesProvider = Provider<PlaceNames>((ref) => PlaceNames());
@@ -33,6 +35,7 @@ final bikeRepositoryProvider = Provider<BikeRepository>(
   (ref) => BikeRepository(
     client: ref.watch(supabaseClientProvider),
     changes: ref.watch(dataChangesProvider),
+    kept: ref.watch(keptRowsProvider),
   ),
 );
 
@@ -40,6 +43,7 @@ final profileRepositoryProvider = Provider<ProfileRepository>(
   (ref) => ProfileRepository(
     client: ref.watch(supabaseClientProvider),
     changes: ref.watch(dataChangesProvider),
+    kept: ref.watch(keptRowsProvider),
   ),
 );
 
@@ -54,6 +58,7 @@ final rideRepositoryProvider = Provider<RideRepository>(
     bikes: ref.watch(bikeRepositoryProvider),
     journal: ref.watch(journalRepositoryProvider),
     changes: ref.watch(dataChangesProvider),
+    kept: ref.watch(keptRowsProvider),
   ),
 );
 
@@ -64,6 +69,10 @@ final notificationRepositoryProvider = Provider<NotificationRepository>(
   ),
 );
 
+final feedbackRepositoryProvider = Provider<FeedbackRepository>(
+  (ref) => FeedbackRepository(client: ref.watch(supabaseClientProvider)),
+);
+
 final authServiceProvider = Provider<AuthService>(
   (ref) => AuthService(
     client: ref.watch(supabaseClientProvider),
@@ -72,45 +81,36 @@ final authServiceProvider = Provider<AuthService>(
   ),
 );
 
-final rideSyncServiceProvider = Provider<RideSyncService>((ref) {
-  final sync = RideSyncService(
+final rideSyncServiceProvider = Provider<RideSyncService>(
+  (ref) => RideSyncService(
     store: ref.watch(localRideStoreProvider),
     rides: ref.watch(rideRepositoryProvider),
     changes: ref.watch(dataChangesProvider),
-  );
-  ref.onDispose(sync.stop);
-  return sync;
-});
-
-final realtimeServiceProvider = Provider<RealtimeService>((ref) {
-  final realtime = RealtimeService(
-    client: ref.watch(supabaseClientProvider),
-    changes: ref.watch(dataChangesProvider),
-  );
-  ref.onDispose(realtime.stop);
-  return realtime;
-});
-
-/// Sign-ins, sign-outs and token refreshes.
-final authStateProvider = StreamProvider<AuthState>(
-  (ref) => ref.watch(supabaseClientProvider).auth.onAuthStateChange,
+  ),
 );
 
-/// The signed-in session; null when signed out, and when Supabase isn't set
-/// up (widget tests).
-final sessionProvider = Provider<Session?>((ref) {
-  final SupabaseClient client;
-  try {
-    client = ref.watch(supabaseClientProvider);
-  } catch (_) {
-    return null; // Supabase not initialised (tests)
-  }
-  ref.watch(authStateProvider);
-  return client.auth.currentSession;
+final realtimeServiceProvider = Provider<RealtimeService>(
+  (ref) => RealtimeService(
+    client: ref.watch(supabaseClientProvider),
+    changes: ref.watch(dataChangesProvider),
+  ),
+);
+
+/// While a rider is signed in, rides saved on this phone keep uploading:
+/// right away, and whenever the connection comes back.
+final rideSyncProvider = Provider<void>((ref) {
+  if (ref.watch(currentUserIdProvider) == null) return;
+  final sync = ref.watch(rideSyncServiceProvider);
+  sync.start();
+  ref.onDispose(sync.stop);
 });
 
-/// The signed-in rider's id, or null. It only changes on sign-in and
-/// sign-out, so everything holding a rider's data watches it and starts over
-/// for the next rider.
-final currentUserIdProvider =
-    Provider<String?>((ref) => ref.watch(sessionProvider)?.user.id);
+/// While a rider is signed in, database changes made anywhere (other riders,
+/// other devices, server triggers) stream in through Supabase Realtime.
+final realtimeProvider = Provider<void>((ref) {
+  final uid = ref.watch(currentUserIdProvider);
+  if (uid == null) return;
+  final realtime = ref.watch(realtimeServiceProvider);
+  realtime.start(uid);
+  ref.onDispose(realtime.stop);
+});

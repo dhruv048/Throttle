@@ -4,9 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/models.dart';
 import '../providers/core.dart';
+import '../providers/rider.dart';
+import '../pro/pro.dart';
+import '../pro/upgrade.dart';
 import '../theme.dart';
+import 'bike_photo.dart';
 import 'photo_picker.dart';
-import 'skeleton.dart';
 import 'ui.dart';
 
 /// Add a bike, or edit one when [bike] is given. Returns true if saved.
@@ -15,13 +18,19 @@ Future<bool> showBikeFormSheet(
   BikeRecord? bike,
   bool defaultPrimary = false,
 }) async {
+  // Throttle Pro: a free garage holds one vehicle.
+  if (bike == null) {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final have = container.read(myBikesProvider).value?.length ?? 0;
+    if (have >= Pro.freeVehicles && !container.read(isProProvider)) {
+      await showUpgradeSheet(context, ProFeature.garage);
+      return false;
+    }
+  }
+  if (!context.mounted) return false;
   final saved = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: AppColors.card,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
     builder: (_) => _BikeForm(bike: bike, defaultPrimary: defaultPrimary),
   );
   return saved == true;
@@ -44,6 +53,11 @@ class _BikeFormState extends ConsumerState<_BikeForm> {
   late final _make = TextEditingController(text: widget.bike?.make ?? '');
   late final _model = TextEditingController(text: widget.bike?.model ?? '');
   late bool _primary = widget.bike?.isPrimary ?? widget.defaultPrimary;
+
+  /// A motorcycle or a car; a new one starts as what the rider has already.
+  late VehicleKind _kind = widget.bike?.kind ??
+      (ref.read(myBikesProvider).value?.firstOrNull?.kind ?? VehicleKind.bike);
+  String get _noun => _kind.noun;
   PickedPhoto? _photo;
   bool _removePhoto = false;
   bool _saving = false;
@@ -60,7 +74,9 @@ class _BikeFormState extends ConsumerState<_BikeForm> {
   }
 
   Future<void> _pickPhoto() async {
-    final photo = await pickPhoto(context, title: 'Bike photo');
+    final photo = await pickPhoto(context,
+        title: _kind == VehicleKind.car ? 'Car photo' : 'Bike photo',
+        cropAspect: BikePhoto.aspectRatio);
     if (photo != null) {
       setState(() {
         _photo = photo;
@@ -89,6 +105,7 @@ class _BikeFormState extends ConsumerState<_BikeForm> {
               make: optional(_make),
               model: optional(_model),
               isPrimary: _primary,
+              kind: _kind,
             )
           : await repo.create(
               userId: uid,
@@ -97,6 +114,7 @@ class _BikeFormState extends ConsumerState<_BikeForm> {
               make: optional(_make),
               model: optional(_model),
               isPrimary: _primary,
+              kind: _kind,
             );
       try {
         if (_photo != null) {
@@ -106,16 +124,52 @@ class _BikeFormState extends ConsumerState<_BikeForm> {
         }
       } catch (e) {
         messenger.showSnackBar(
-          SnackBar(
-              content: Text('Bike saved, but the photo didn\'t upload: $e')),
+          SnackBar(content: Text('Saved, but the photo didn\'t upload: $e')),
         );
       }
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);
-      messenger
-          .showSnackBar(SnackBar(content: Text('Couldn\'t save bike: $e')));
+      messenger.showSnackBar(
+          SnackBar(content: Text('Couldn\'t save your $_noun: $e')));
+    }
+  }
+
+  Future<void> _delete() async {
+    final bike = widget.bike!;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Delete ${bike.name}?'),
+        content: const Text(
+          'It leaves your garage. Your rides on it are kept, but no longer '
+          'count toward any vehicle.',
+          style: TextStyle(height: 1.4),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child:
+                const Text('Delete', style: TextStyle(color: AppColors.danger)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _saving = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(bikeRepositoryProvider).delete(bike);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      messenger.showSnackBar(
+          SnackBar(content: Text('Couldn\'t delete your $_noun: $e')));
     }
   }
 
@@ -133,40 +187,56 @@ class _BikeFormState extends ConsumerState<_BikeForm> {
           children: [
             const LabelMono('Garage'),
             const SizedBox(height: 4),
-            Text(_editing ? 'Edit motorcycle' : 'Add motorcycle',
+            Text(_editing ? 'Edit $_noun' : 'Add $_noun',
                 style: displayStyle(size: 24)),
             const SizedBox(height: 16),
-            GestureDetector(
-              onTap: _saving ? null : _pickPhoto,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: Container(
-                    color: AppColors.panel,
-                    child: _photo != null
-                        ? Image.memory(Uint8List.fromList(_photo!.bytes),
-                            fit: BoxFit.cover)
-                        : existingUrl != null
-                            ? NetworkPhoto(existingUrl)
-                            : const Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(Icons.add_a_photo_outlined,
-                                      color: AppColors.mutedForeground),
-                                  SizedBox(height: 6),
-                                  Text('Add a photo of your bike',
-                                      style: TextStyle(
-                                          fontSize: 13,
-                                          color: AppColors.mutedForeground)),
-                                ],
-                              ),
+            SegmentedPills<VehicleKind>(
+              options: VehicleKind.values,
+              value: _kind,
+              onChanged: (k) => setState(() => _kind = k),
+              label: (k) => k.label,
+              icon: (k) => k.icon,
+            ),
+            const SizedBox(height: 16),
+            Center(
+              child: GestureDetector(
+                onTap: _saving ? null : _pickPhoto,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: SizedBox(
+                    width: 180,
+                    child: AspectRatio(
+                      aspectRatio: BikePhoto.aspectRatio,
+                      child: Container(
+                        color: AppColors.panel,
+                        child: _photo != null
+                            ? BikePhoto(
+                                bytes: Uint8List.fromList(_photo!.bytes))
+                            : existingUrl != null
+                                ? BikePhoto(url: existingUrl)
+                                : Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      const Icon(Icons.add_a_photo_outlined,
+                                          color: AppColors.mutedForeground),
+                                      const SizedBox(height: 6),
+                                      Text('Add a photo\nof your $_noun',
+                                          textAlign: TextAlign.center,
+                                          style: const TextStyle(
+                                              fontSize: 13,
+                                              color:
+                                                  AppColors.mutedForeground)),
+                                    ],
+                                  ),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
             if (hasPhoto)
               Row(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   TextButton(
                     onPressed: _saving ? null : _pickPhoto,
@@ -190,9 +260,13 @@ class _BikeFormState extends ConsumerState<_BikeForm> {
               autofocus: !_editing,
               textCapitalization: TextCapitalization.words,
               inputFormatters: const [CapitalizeFirstFormatter()],
-              decoration: const InputDecoration(
-                labelText: 'Motorcycle name *',
-                hintText: 'Ducati Scrambler',
+              decoration: InputDecoration(
+                labelText: _kind == VehicleKind.car
+                    ? 'Car name *'
+                    : 'Motorcycle name *',
+                hintText: _kind == VehicleKind.car
+                    ? 'Toyota GR86'
+                    : 'Ducati Scrambler',
               ),
             ),
             const SizedBox(height: 12),
@@ -213,8 +287,10 @@ class _BikeFormState extends ConsumerState<_BikeForm> {
                     controller: _make,
                     textCapitalization: TextCapitalization.words,
                     inputFormatters: const [CapitalizeFirstFormatter()],
-                    decoration: const InputDecoration(
-                        labelText: 'Make', hintText: 'Ducati'),
+                    decoration: InputDecoration(
+                        labelText: 'Make',
+                        hintText:
+                            _kind == VehicleKind.car ? 'Toyota' : 'Ducati'),
                   ),
                 ),
               ],
@@ -224,13 +300,14 @@ class _BikeFormState extends ConsumerState<_BikeForm> {
               controller: _model,
               textCapitalization: TextCapitalization.words,
               inputFormatters: const [CapitalizeFirstFormatter()],
-              decoration: const InputDecoration(
-                  labelText: 'Model', hintText: 'Icon Dark'),
+              decoration: InputDecoration(
+                  labelText: 'Model',
+                  hintText: _kind == VehicleKind.car ? 'GR86' : 'Icon Dark'),
             ),
             const SizedBox(height: 12),
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Primary bike'),
+              title: const Text('Primary vehicle'),
               value: _primary,
               onChanged: (v) => setState(() => _primary = v),
             ),
@@ -252,10 +329,22 @@ class _BikeFormState extends ConsumerState<_BikeForm> {
                         child: CircularProgressIndicator(
                             strokeWidth: 2, color: Colors.white),
                       )
-                    : Text('SAVE BIKE',
+                    : Text('SAVE ${_noun.toUpperCase()}',
                         style: displayStyle(size: 18, color: Colors.white)),
               ),
             ),
+            if (_editing) ...[
+              const SizedBox(height: 8),
+              Center(
+                child: TextButton.icon(
+                  onPressed: _saving ? null : _delete,
+                  icon: const Icon(Icons.delete_outline,
+                      size: 18, color: AppColors.danger),
+                  label: Text('Delete $_noun',
+                      style: TextStyle(color: AppColors.danger)),
+                ),
+              ),
+            ],
           ],
         ),
       ),

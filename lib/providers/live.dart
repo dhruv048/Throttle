@@ -1,12 +1,9 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/models.dart';
 import '../services/data_changes.dart';
-import 'core.dart';
-import 'rides.dart';
+import 'session.dart';
 
 // How changes reach the screens: this app's own writes and Realtime both
 // report them through [DataChanges]; [AppDataChanges] turns each into
@@ -113,12 +110,9 @@ class RideCountersNotifier extends Notifier<Map<String, RideCounters>> {
   /// recently changed ones: plenty for what's on screen.
   static const keep = 500;
 
-  final _busy = <String>{};
-
   @override
   Map<String, RideCounters> build() {
     ref.watch(currentUserIdProvider);
-    _busy.clear();
     return const {};
   }
 
@@ -134,30 +128,11 @@ class RideCountersNotifier extends Notifier<Map<String, RideCounters>> {
     state = next;
   }
 
-  /// Gives (or takes back) this rider's kudos on [item], as it's currently
-  /// shown. Every card shows it at once; it's undone if the server refuses.
-  Future<void> toggleKudos(FeedItem item) async {
-    final id = item.ride.id;
-    if (item.pending || !_busy.add(id)) return;
-    final before = state[id];
-    final liked = !item.likedByMe;
-    apply(RideUpdate(
-      id: id,
-      likedByMe: liked,
-      kudosCount: item.ride.kudosCount + (liked ? 1 : -1),
-    ));
-    try {
-      final rides = ref.read(rideRepositoryProvider);
-      liked ? await rides.giveKudos(id) : await rides.removeKudos(id);
-    } catch (_) {
-      if (ref.mounted) {
-        final undone = {...state}..remove(id);
-        if (before != null) undone[id] = before;
-        state = undone;
-      }
-    } finally {
-      _busy.remove(id);
-    }
+  /// Puts a ride's counters back as they were (a change the server refused).
+  void restore(String id, RideCounters? before) {
+    final next = {...state}..remove(id);
+    if (before != null) next[id] = before;
+    state = next;
   }
 }
 
@@ -173,7 +148,7 @@ FeedItem watchLiveRide(WidgetRef ref, FeedItem item) {
 /// changed data.
 final dataChangesProvider = Provider<DataChanges>(AppDataChanges.new);
 
-class AppDataChanges extends DataChanges {
+class AppDataChanges implements DataChanges {
   AppDataChanges(this._ref);
 
   final Ref _ref;
@@ -205,35 +180,14 @@ class AppDataChanges extends DataChanges {
       _apply(() => _app.read(mediaRevisionProvider.notifier).bump());
 
   @override
-  void rideAdded(String id) => _apply(() {
-        // Only the Home feed lists everyone's rides, newest first. If it
-        // isn't loaded, it'll include this ride when it is.
-        if (_app.exists(homeFeedProvider)) {
-          unawaited(_app.read(homeFeedProvider.notifier).rideAdded(id));
-        }
-      });
-
-  @override
   void rideUpdated(RideUpdate update) =>
       _apply(() => _app.read(rideCountersProvider.notifier).apply(update));
 
+  /// Lists that hold the ride drop it; the rider's own lists reload (see
+  /// `myRideHistoryProvider`).
   @override
-  void rideDeleted(String id) => _apply(() {
-        _app.read(deletedRidesProvider.notifier).add(id);
-        // One of the rider's own (e.g. deleted on another device): their
-        // totals and lists reload too.
-        if (_isOwnRide(id)) rides();
-      });
-
-  bool _isOwnRide(String id) {
-    final history = _app.exists(myRideHistoryProvider)
-        ? _app.read(myRideHistoryProvider).value
-        : null;
-    final pages =
-        _app.exists(myRidesProvider) ? _app.read(myRidesProvider).value : null;
-    return (history?.any((r) => r.id == id) ?? false) ||
-        (pages?.items.any((f) => f.ride.id == id) ?? false);
-  }
+  void rideDeleted(String id) =>
+      _apply(() => _app.read(deletedRidesProvider.notifier).add(id));
 
   /// Uploads can finish after the app (or a test) has torn its providers
   /// down; there's nothing left to update then.
@@ -241,22 +195,3 @@ class AppDataChanges extends DataChanges {
     if (_ref.mounted) change();
   }
 }
-
-/// While a rider is signed in, rides saved on this phone keep uploading:
-/// right away, and whenever the connection comes back.
-final rideSyncProvider = Provider<void>((ref) {
-  if (ref.watch(currentUserIdProvider) == null) return;
-  final sync = ref.watch(rideSyncServiceProvider);
-  sync.start();
-  ref.onDispose(sync.stop);
-});
-
-/// While a rider is signed in, database changes made anywhere (other riders,
-/// other devices, server triggers) stream in through Supabase Realtime.
-final realtimeProvider = Provider<void>((ref) {
-  final uid = ref.watch(currentUserIdProvider);
-  if (uid == null) return;
-  final realtime = ref.watch(realtimeServiceProvider);
-  realtime.start(uid);
-  ref.onDispose(realtime.stop);
-});

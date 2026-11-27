@@ -159,17 +159,17 @@ class RideCardSkeleton extends StatelessWidget {
   }
 }
 
-/// A list of [count] ride-card placeholders.
+/// Two ride-card placeholders, while a list of rides loads.
 class RideListSkeleton extends StatelessWidget {
-  const RideListSkeleton({super.key, this.count = 2});
+  const RideListSkeleton({super.key});
 
-  final int count;
+  static const _count = 2;
 
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
-        for (var i = 0; i < count; i++)
+        for (var i = 0; i < _count; i++)
           const Padding(
             padding: EdgeInsets.only(bottom: 12),
             child: RideCardSkeleton(),

@@ -21,6 +21,17 @@ In the dashboard **SQL Editor**, paste and run each migration in order:
 10. `supabase/migrations/20261017000000_compact_tracks_bike_km.sql` — reads the app's compact track format (about a third of the size) when placing flags; `start_place`/`end_place` now hold where a ride set off from and reached (named by the app); re-installs the bike-distance triggers and recomputes every bike's `ridden_km` from its rides (rides credited to no bike go to the rider's primary bike)
 11. `supabase/migrations/20261018000000_track_previews.sql` — `ride_tracks.preview`: up to 200 points of each track (positions only), made by a trigger whenever a track is written and backfilled for existing ones. Ride lists load only the preview; a ride's page loads its full track. Until this is applied the app loads full tracks in lists
 12. `supabase/migrations/20261019000000_rider_leaderboard.sql` — `rider_leaderboard()`: each rider's totals (rides, km, longest ride, climb, places reached, longest ride time) for Discover's achievements. Runs as the caller, so it only counts rides the viewer may see
+13. `supabase/migrations/20261024000000_pre_enrollments.sql` — pre-enrollment from the landing site (`../throttle_landing`): `pre_enrollments` (one row per Stripe checkout; written only by the site's edge functions; linked to the rider's account by email, on payment or on sign-up), `admins` + `is_admin()` for the coming admin panel, `pre_enrollment_count()` (public count of paid founding riders) and `is_founding_rider()` for the app
+14. `supabase/migrations/20261027000000_reserved_usernames.sql` — reserved usernames from the landing site: `pre_enrollments.username` (one live claim per name; an unpaid checkout holds it 45 min, a paid one keeps it), `username_status()` (public check used by the site and the app), `start_pre_enrollment()` (checks and reserves in one step; edge functions only), a `profiles` trigger so no other account can take a reserved name, sign-up (`handle_new_user`) starting the rider on their reserved name, and `my_reserved_username()` for the app
+15. `supabase/migrations/20261027120000_username_changes.sql` — changing usernames: when a rider's profile moves off a username they reserved on the site, the reservation is released (`pre_enrollments.username_released_at`) so the old name is free for anyone; `username_held_by_other()`, `my_reserved_username()` and the one-claim-per-name index skip released names. Needs migration 14
+16. `supabase/migrations/20261027180000_reserve_on_payment.sql` — usernames are reserved only when the payment succeeds: starting a checkout holds nothing; `complete_pre_enrollment()` (called by the landing site's Stripe webhook) marks the pre-enrollment paid and reserves the name, or, if it was taken while the rider paid, keeps the payment, stores the name in `username_requested` and flags it in `admin_note`. Run after 15
+17. `supabase/migrations/20261027190000_lock_down_prereg_functions.sql` — security fix: Supabase lets anon/authenticated run every new function by default, so this revokes the internal pre-registration functions (`complete_pre_enrollment`, `start_pre_enrollment`, `username_held_by_other` and the trigger functions) from them. Edge functions keep access via the service role; `username_status()` and `pre_enrollment_count()` stay public
+
+18. `supabase/migrations/20261031000000_feedback.sql` — `feedback`: what riders send from Profile → Feedback (kind `idea` / `bug` / `other`, message, platform). Riders can only add their own (20 a day); only admins (`is_admin()`) read them. Needs migration 13
+
+19. `supabase/migrations/20261101000000_profile_country.sql` — `profiles.country` (ISO code like `US`, shown as a flag on profiles). Picked at onboarding, or once in Settings by older accounts; then locked: a trigger refuses changes from the app (the SQL editor still can). Fill in existing riders with `supabase/set_countries.sql`
+20. `supabase/migrations/20261101010000_popular_rides.sql` — `popular_ride_ids()`: Discover's popular rides, a page at a time (kudos and comments, newer first among equals; the viewer's own rides left out). Until it's applied the app ranks by kudos alone
+21. `supabase/migrations/20261121000000_delete_account.sql` — `delete_my_account()`: Settings → Delete account. Deletes the signed-in rider's auth user, and with it (cascades) everything of theirs; the app removes their Storage folders first. Until it's applied, deleting an account fails with nothing removed but the rider's photos
 
 All are safe to re-run.
 
@@ -31,6 +42,18 @@ GPS tracks old vs new format, the write-ahead log, Realtime's replication
 slot) and checks that bike distances add up. On a new project most of the
 reported disk is Postgres itself, its write-ahead log and Supabase's own
 schemas, not ride data.
+
+### Demo riders abroad (Discover)
+
+After migration 19, run `supabase/seed_world.sql`: 10 riders from the USA,
+Germany and Canada (with countries), their bikes, 16 public rides on real
+roads (Tail of the Dragon, Big Sur, the B500, Sea to Sky, the Icefields
+Parkway…) with GPS tracks, follows, kudos and comments. Ride times are
+relative to when it's run. Remove it with:
+
+```sql
+delete from auth.users where id::text like 'e0000000-0000-4000-8000-%';
+```
 
 ### Demo data (home feed)
 

@@ -2,8 +2,8 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
+import '../models/geo.dart';
 import '../models/models.dart';
-import 'ride_tracker.dart' show haversineM;
 
 /// What a photo says about itself: where and when it was taken.
 class PhotoMeta {
@@ -12,8 +12,6 @@ class PhotoMeta {
   final double? lat;
   final double? lng;
   final DateTime? takenAt;
-
-  bool get hasLocation => lat != null && lng != null;
 }
 
 /// Reads [jpeg]'s EXIF GPS position and capture time, when it has them.

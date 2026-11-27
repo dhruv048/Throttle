@@ -9,18 +9,16 @@ import 'local_ride_store.dart';
 
 class RideSyncService {
   RideSyncService({
-    LocalRideStore? store,
-    RideRepository? rides,
-    Connectivity? connectivity,
-    DataChanges changes = const DataChanges(),
-  })  : _store = store ?? LocalRideStore(),
-        _rides = rides ?? RideRepository(),
-        _connectivity = connectivity ?? Connectivity(),
+    required LocalRideStore store,
+    required RideRepository rides,
+    required DataChanges changes,
+  })  : _store = store,
+        _rides = rides,
         _changes = changes;
 
   final LocalRideStore _store;
   final RideRepository _rides;
-  final Connectivity _connectivity;
+  final _connectivity = Connectivity();
   final DataChanges _changes;
   StreamSubscription<List<ConnectivityResult>>? _sub;
   bool _syncing = false;

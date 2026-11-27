@@ -3,25 +3,26 @@ import 'package:flutter_map/flutter_map.dart' show Marker;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
-import '../format.dart';
 import '../models/models.dart';
 import '../providers/core.dart';
 import '../providers/journal.dart';
 import '../providers/live.dart';
 import '../providers/rides.dart';
-import '../services/place_names.dart';
+import '../format.dart';
 import '../theme.dart';
-import '../widgets/ride_flag.dart';
+import '../widgets/ride_charts.dart';
+import '../widgets/country_flag.dart';
+import '../widgets/fire.dart';
+import '../widgets/flags/ride_flag.dart';
+import '../widgets/ride_stats.dart';
 import '../widgets/rider_avatar.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/tracked_route_map.dart';
 import '../widgets/ui.dart';
 import '../widgets/media_viewer.dart';
 import '../widgets/visibility_picker.dart';
-import 'ride_journal_screen.dart';
-import 'rider_profile_screen.dart';
-import 'share_ride_screen.dart';
-import '../units.dart';
+import '../providers/ride_actions.dart';
+import '../routes.dart';
 
 /// One ride: its map (with the flag it planted), the rider's title and
 /// words, stats, the ride card and photos. Counts stay live, and it says so
@@ -50,10 +51,7 @@ class _RideDetailScreenState extends ConsumerState<RideDetailScreen> {
       _changingVisibility = true;
     });
     try {
-      final r = item.ride;
-      await ref.read(rideRepositoryProvider).setVisibility(picked,
-          rideId: item.pending ? null : r.id,
-          localId: item.pending ? r.id : r.localId);
+      await ref.read(rideActionsProvider).setVisibility(item, picked);
     } catch (_) {
       if (!mounted) return;
       setState(() => _visibility = current);
@@ -66,34 +64,14 @@ class _RideDetailScreenState extends ConsumerState<RideDetailScreen> {
   }
 
   Future<void> _delete(FeedItem item) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete this ride?'),
-        content: const Text(
-            'It will be removed from your profile and stats, with its '
-            'photos and journal.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Delete')),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
+    final ok = await confirm(context,
+        title: 'Delete this ride?',
+        message: 'It will be removed from your profile and stats, with its '
+            'photos and journal.',
+        action: 'Delete');
+    if (!ok || !mounted) return;
     try {
-      final rides = ref.read(rideRepositoryProvider);
-      if (item.pending) {
-        final saved = (await rides.myPendingRides())
-            .where((p) => p.localId == item.ride.id)
-            .firstOrNull;
-        if (saved != null) await rides.deleteSavedRide(saved);
-      } else {
-        await rides.deleteRide(item.ride.id);
-      }
+      await ref.read(rideActionsProvider).delete(item);
       if (mounted) Navigator.of(context).pop();
     } catch (_) {
       if (!mounted) return;
@@ -110,30 +88,15 @@ class _RideDetailScreenState extends ConsumerState<RideDetailScreen> {
     return track == null || track.isEmpty ? item : item.withTrack(track);
   }
 
-  /// [item] with its full track, waiting for it if it's still loading (the
-  /// journal places photos on it; ride cards draw it).
-  Future<FeedItem> _full(FeedItem item) async {
-    if (!item.previewTrack || item.pending) return item;
-    try {
-      final track = await ref.read(rideTrackProvider(item.ride.id).future);
-      return track.isEmpty ? item : item.withTrack(track);
-    } catch (_) {
-      return item; // the preview will do
-    }
-  }
-
+  /// The journal places photos on the full track; ride cards draw it.
   Future<void> _openJournal(FeedItem item) async {
-    final full = await _full(item);
-    if (!mounted) return;
-    await Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => RideJournalScreen(item: full)));
+    final full = await ref.read(rideActionsProvider).withFullTrack(item);
+    if (mounted) await openRideJournal(context, full);
   }
 
   Future<void> _share(FeedItem item) async {
-    final full = await _full(item);
-    if (!mounted) return;
-    await Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => ShareRideScreen(item: full)));
+    final full = await ref.read(rideActionsProvider).withFullTrack(item);
+    if (mounted) await openShareRide(context, full);
   }
 
   @override
@@ -145,7 +108,7 @@ class _RideDetailScreenState extends ConsumerState<RideDetailScreen> {
     final rider = item.rider;
     final when = r.rodeAt?.toLocal();
     final uid = ref.watch(currentUserIdProvider);
-    final mine = item.pending || (uid != null && rider.id == uid);
+    final mine = item.isBy(uid);
     final visibility = _visibility ?? r.visibility;
     // Rides on the phone have no journal until they upload.
     final journal =
@@ -209,8 +172,7 @@ class _RideDetailScreenState extends ConsumerState<RideDetailScreen> {
             item.points,
             height: 360,
             pins: [
-              if (flag != null && item.points.length >= 2)
-                flagMarker(flag, size: 34),
+              if (flag != null && item.hasTrack) flagMarker(flag, size: 34),
               for (var i = 0; i < media.length; i++)
                 if (media[i].placed)
                   Marker(
@@ -231,18 +193,20 @@ class _RideDetailScreenState extends ConsumerState<RideDetailScreen> {
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
               child: Row(
                 children: [
-                  RiderAvatar(initials: rider.initials),
+                  RiderAvatar(
+                      initials: rider.initials, photoUrl: rider.avatarUrl),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(rider.displayName ?? rider.username ?? 'Rider',
+                        NameWithFlag(rider.shownName,
+                            country: rider.country,
                             style: const TextStyle(
                                 fontSize: 14, fontWeight: FontWeight.w600)),
                         Text(
                           [
-                            if (when != null) _date(when),
+                            if (when != null) formatRideDate(when),
                             if (item.bikeName?.isNotEmpty == true)
                               item.bikeName!,
                             if (item.pending)
@@ -296,54 +260,29 @@ class _RideDetailScreenState extends ConsumerState<RideDetailScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
             child: AppCard(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: StatBlock(
-                            value: context.units.fixed(r.distanceKm, 2),
-                            label: context.units.distanceUnit,
-                            valueSize: 28),
-                      ),
-                      Expanded(
-                        child: StatBlock(
-                            value: formatDuration(r.movingTimeSecs),
-                            label: 'moving time',
-                            valueSize: 28),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                          child: StatBlock(
-                              value: context.units.speedText(r.avgSpeedKmh),
-                              label: 'avg speed')),
-                      Expanded(
-                          child: StatBlock(
-                              value: context.units.speedText(r.maxSpeedKmh),
-                              label: 'top speed')),
-                      Expanded(
-                          child: StatBlock(
-                              value: formatNumber(r.elevationM.round()),
-                              label: 'm climbed')),
-                    ],
-                  ),
-                ],
+              padding: const EdgeInsets.fromLTRB(12, 20, 12, 18),
+              child: RideStatsGrid(
+                distanceKm: r.distanceKm,
+                maxSpeedKmh: r.maxSpeedKmh,
+                movingTimeSecs: r.movingTimeSecs,
+                elevationM: r.elevationM,
+                avgSpeedKmh: r.avgSpeedKmh,
               ),
             ),
           ),
+          if (RideCharts.canChart(item.points))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+              child: RideCharts(points: item.points),
+            ),
           if (!item.pending)
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-              child: Text(
-                // Comments are hidden until they can be read and written.
-                // '${r.kudosCount} kudos · ${r.commentsCount} comments',
-                '${r.kudosCount} kudos',
-                style: monoStyle(size: 11, tracking: 0),
+              // Comments are hidden until they can be read and written.
+              child: Row(
+                children: [
+                  FireButton(item: item),
+                ],
               ),
             ),
           if (gallery.isNotEmpty || (mine && !item.pending && !deleted))
@@ -371,8 +310,6 @@ class _RideDetailScreenState extends ConsumerState<RideDetailScreen> {
       ),
     );
   }
-
-  static String _date(DateTime t) => formatRideDate(t);
 }
 
 /// Who can see the rider's own ride; tap to change it.
@@ -420,27 +357,6 @@ class _VisibilityButton extends StatelessWidget {
       ),
     );
   }
-}
-
-/// "9 Oct 2026, 06:30"
-String formatRideDate(DateTime t) {
-  const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec'
-  ];
-  final hh = t.hour.toString().padLeft(2, '0');
-  final mm = t.minute.toString().padLeft(2, '0');
-  return '${t.day} ${months[t.month - 1]} ${t.year}, $hh:$mm';
 }
 
 /// The ride card the rider posted with the ride, then its photos and

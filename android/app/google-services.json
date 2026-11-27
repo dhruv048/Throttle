@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "954621796022",
+    "project_id": "throttle-3540f",
+    "storage_bucket": "throttle-3540f.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:954621796022:android:44fa1b1b59098f1230d017",
+        "android_client_info": {
+          "package_name": "com.wheelsclub.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCaA6AB137EZLwnI3n0CSTOJkzB3nG7dZw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

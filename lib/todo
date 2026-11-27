@@ -1,43 +1,131 @@
-
-per bike ridden km not being recorded
-in all the ride preview/card, the map should be an actual map with the track traced on it rather than the grid bg
-activity page where all my rides appear
-calibrate distance tracking in activiews, shows exactly howmany km ridden
-the stats should be real not mock
-
-
-
-
-The home feed downloads every ride's full track. Thirty 1-hour rides is about 15 MB of JSON parsed on the phone every refresh, yet the cards only draw 400 points. This is the biggest scaling problem. Fix: store a ~200-point preview per ride (measured at 1.5 KB) and load the full track only on the detail page.
-A ride in progress only exists in memory. If the app is killed mid-ride, the whole ride is lost. Fix: save the in-progress ride to the phone every few seconds.
-Too many decimal places. Coordinates are stored with 17 digits; 6 digits is 11 cm precision. Rounding cuts storage from 185 KB to 72 KB per hour (measured).
-GPS runs whenever the app is open. The Record tab is created at launch, so GPS polls once a second even on the Home tab, which drains battery. Fix: only listen while the Record tab is visible or a ride is active.
-
-
-
-
-
+track all ride or just the ride selected ??
+auto remind after ride done using fitness and motion
 
 Motorcycle POIs — Find petrol pumps, workshops, tyre shops, cafés, hotels and viewpoints.
 Bike Maintenance — Track servicing, oil, tyres, brakes, chain, battery and reminders.
 
 
 
+post ride complete and share and done. show lil animation
 
 
-use riverpod
+
+update live action everysecond
+
+crop image while adding image of bike or other picture
 
 
-in the share ride card, the route map should appearbeside the ride stats, current placement is awkward. however it shouldn't decrease the size of the stats, rather i want to highlight the avg speed and top speed as it is edxactly what the user wanna flex.
-first letter caps in first motorcycle input, in all input
-keyboard got stuck after onbaording, home page came after entring bike dtails but the keyboard stayed
-nav bar not at full bottom in iphone, there is too much space
-edit rides post saving the ride (public, followers, private)
-build profile page, from rides, clicing on the profile should lead to the rider's profile with follow functionality
-liking and following should send notification and receive notification in the home page notification section
-hide the comment parts, comment them from the code, we'll add that functionality later
-in the garage section of the profile, keep bikes card keep two bike in a row. same in the record page, two bike per row.
-when asking location permission if the user clicks while using the app, show popup that bg tracking is necessary if not you won't be able to record ride when off
-Ride Photos/Videos — Attach photos/videos to rides and route locations with Ride Journal — Turn a ride into a story with photos, route and memories.
-A ride in progress only exists in memory. If the app is killed mid-ride, the whole ride is lost. Fix: save the in-progress ride to the phone every few seconds.
-Too many decimal places. Coordinates are stored with 17 digits; 6 digits is 11 cm precision. Rounding cuts storage from 185 KB to 72 KB per hour (measured).
+in the signup page of claium your username, also add option to choose image for avatar (last step after username and country)
+pause the riding timer when recording ride when not moving, or moving veryyy slow eg in traffic or complete stop (show it in the record page text this exact text over the map "don't worry we've paused your recording for you")
+add live action for ios while recording ride (it should be saved in a way in db that is optimized so it doesn't take much storage in db)
+Speed and elevation charts per ride show in post ride page and in ride details
+a live add image to ride route (visible during riding iself and in the live action)
+notification permission (send from supabase)
+a big gif area in the login page (below one last step Create your account to save your profile online.)
+
+
+the option to resume ride is greyed out until the ride is saved in post ride screen. it should not happen, even in condition of no internet, ride should be saved
+also how do i update the ui of the dynamic island
+
+we're adding a free and paid version of the app (Throttle Pro)
+behind paywall
+- Speed and elevation charts (should appear blured, must know what it is but should not access, say "upgrade to unlock")
+- ride cards (free version gets just 3 => i'll select which all) (visible but show locked icon, clicking should show upgrade to unlock)
+- only one bike in garage in free version (add bike button visible, clicking should show upgrade to unlock)
+- no option to follow other riders (clicking follow should show upgrade to unlock)
+
+also add database accordingly
+premium sub: 15.99/yr, no commitment, cancel anytime
+upgrade to unlock should show two button upgrade, and nevermind,
+clicking upgrade should send to another page where it shows benefits of pro and asks to upgrade (single template, use everyhwere)
+profile should have big button which should say upgrade
+(PRO badge in profile page)
+whole buying subscription journey, throttle landing already has a paying journey (using paddle)
+option to go to premium as soon as signing in (same template page)
+option to add refferal code
+add code to supabase (founderFriend) gives free 1yr membership
+
+
+- ride doesn't appear in the discover page
+- upload any photo as bg in card (later)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Setup
+
+1. App Store Connect
+
+Agreements, Tax and Banking: sign the Paid Apps agreement and add your bank and tax details. In-App Purchase won’t work until this is done.
+Your app → Subscriptions → create a group (e.g. “Throttle Pro”), then an auto-renewable subscription:
+product ID throttle_pro_yearly
+duration 1 year
+price $15.99
+a display name and description
+a review screenshot of the Pro page
+Users and Access → Integrations → In-App Purchase key: generate one and download the .p8 file. RevenueCat needs it.
+Back on the subscription, set the App Store Server Notifications URL to the one RevenueCat gives you in step 3.
+
+
+2. Apple Offer Codes (your coupons)
+
+App Store Connect → your subscription → Subscription Prices → Offer Codes → create an offer:
+name it, e.g. “Founder friend”
+customer eligibility: new subscribers, or all
+offer type Free
+duration 1 year (or whatever the code gives)
+Add codes to the offer. There are two kinds:
+One-time-use codes: Apple generates them in a batch (up to 150,000 a quarter). Each works once, and you download them as a file to hand out.
+Custom codes: you choose the code (e.g. FOUNDERFRIEND) and set how many redemptions it allows. This is your “pick the code and how many riders” option.
+Riders tap Have a code? in the app and enter it in Apple’s sheet, or redeem it from a link Apple gives you. Pro unlocks like a purchase, and the webhook records it.
+Apple notes:
+Offer codes give free time on the subscription, so riders may be asked to confirm with their Apple ID.
+Codes can’t be tested in the simulator; use TestFlight or a sandbox account on a real iPhone.
+The founderFriend row in your database now only works on Android. On iPhone you’d make a matching Apple custom code.
+
+
+3. RevenueCat
+
+Create a project, then add an App Store app (bundle com.wheelsclub.wheelsclub, the .p8 key from App Store Connect, your Issuer ID) and a Play Store app (package name and service account; see step 4).
+Products: import throttle_pro_yearly from both stores.
+Entitlements: create one with the identifier pro and attach both products.
+Offerings: in the default offering, put both products in the Annual package and make it current.
+API keys: copy the public Apple key (appl_…) and Google key (goog_…). Pass them when you build:
+flutter run --dart-define=REVENUECAT_APPLE_KEY=appl_xxx --dart-define=REVENUECAT_GOOGLE_KEY=goog_xxx
+Integrations → Webhooks:
+URL: https://lioglcwbfrjdyrcgwfut.supabase.co/functions/v1/revenuecat-webhook
+Authorization header: a long random string you make up.
+API keys: create a secret key (sk_…).
+
+
+
+4. Google Play
+
+Play Console → Monetize → Subscriptions: create throttle_pro_yearly with a yearly base plan at $15.99.
+Create a Google Cloud service account with Play Console financial permissions. Upload its JSON to RevenueCat, and turn on Real-time developer notifications as RevenueCat’s guide describes.
+Android coupons are rows in your database. You choose the code, its days and the number of riders:
+insert into public.referral_codes (code, days, max_uses, note)
+values ('summer25', 30, 100, 'A month of Pro, first 100 riders');

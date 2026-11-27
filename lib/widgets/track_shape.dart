@@ -2,17 +2,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../models/geo.dart';
 import '../models/models.dart';
 import '../theme.dart';
-
-/// At most [max] of [track]'s points, evenly spaced, always keeping the last.
-List<TrackPoint> downsampleTrack(List<TrackPoint> track, int max) {
-  final step = (track.length / max).ceil().clamp(1, track.length);
-  return [
-    for (var i = 0; i < track.length; i += step) track[i],
-    if ((track.length - 1) % step != 0) track.last,
-  ];
-}
 
 /// [track] projected onto [size], north up, scaled to fit inside [padding]
 /// and centred.
@@ -42,36 +34,6 @@ List<Offset> fitTrack(List<TrackPoint> track, Size size,
         offY + (maxLat - p.lat) * scale,
       ),
   ];
-}
-
-/// Speed along each of [track]'s segments in km/h, smoothed over a few
-/// segments so GPS jitter doesn't show. Null when the track has no times.
-List<double>? trackSpeedsKmh(List<TrackPoint> track) {
-  if (track.length < 2 || track.any((p) => p.t == null)) return null;
-  final raw = <double>[];
-  for (var i = 1; i < track.length; i++) {
-    final secs = track[i].t!.difference(track[i - 1].t!).inMilliseconds / 1000;
-    raw.add(secs <= 0 ? 0 : _metres(track[i - 1], track[i]) / secs * 3.6);
-  }
-  const half = 2;
-  return [
-    for (var i = 0; i < raw.length; i++)
-      _mean(raw.sublist(
-          math.max(0, i - half), math.min(raw.length, i + half + 1))),
-  ];
-}
-
-double _mean(List<double> xs) => xs.reduce((a, b) => a + b) / xs.length;
-
-double _metres(TrackPoint a, TrackPoint b) {
-  const r = 6371000.0;
-  final dLat = (b.lat - a.lat) * math.pi / 180;
-  final dLng = (b.lng - a.lng) * math.pi / 180;
-  final h = math.pow(math.sin(dLat / 2), 2) +
-      math.cos(a.lat * math.pi / 180) *
-          math.cos(b.lat * math.pi / 180) *
-          math.pow(math.sin(dLng / 2), 2);
-  return 2 * r * math.asin(math.sqrt(h));
 }
 
 /// Draws a GPS track's shape (no map), scaled to fit. Used for the route

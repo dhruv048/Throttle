@@ -15,7 +15,6 @@ import '../widgets/media_viewer.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/tracked_route_map.dart';
 import '../widgets/ui.dart';
-import 'ride_detail_screen.dart' show formatRideDate;
 import '../units.dart';
 
 /// A ride told as a story: the route with photos and videos pinned where
@@ -79,32 +78,21 @@ class _RideJournalScreenState extends ConsumerState<RideJournalScreen> {
     var added = 0, unplaced = 0, skipped = 0, failed = 0;
     setState(() => _adding = (done: 0, total: files.length));
     for (final file in files) {
-      final ext = JournalRepository.extensionFor(file.name, file.mimeType);
       try {
-        if (ext == null) {
+        final media = await JournalRepository.prepare(file, _track);
+        if (media == null) {
           skipped++;
           continue;
         }
-        final bytes = await file.readAsBytes();
-        if (bytes.length > JournalRepository.maxBytes) {
-          skipped++;
-          continue;
-        }
-        final meta = JournalRepository.isVideo(ext)
-            ? const PhotoMeta()
-            : readPhotoMeta(bytes);
-        final place = placeOnRoute(_track,
-            lat: meta.lat, lng: meta.lng, takenAt: meta.takenAt);
-        final at = place == null ? null : _track[place.index];
         await _journal.add(
-          bytes: bytes,
-          extension: ext,
-          lat: at?.lat,
-          lng: at?.lng,
-          takenAt: meta.takenAt,
+          bytes: media.bytes,
+          extension: media.extension,
+          lat: media.lat,
+          lng: media.lng,
+          takenAt: media.takenAt,
         );
         added++;
-        if (place == null) unplaced++;
+        if (!media.placed) unplaced++;
       } catch (e) {
         debugPrint('Journal upload failed: $e');
         failed++;
@@ -123,8 +111,7 @@ class _RideJournalScreenState extends ConsumerState<RideJournalScreen> {
         unplaced == 1
             ? '1 doesn\'t say where it was taken: place it on the route.'
             : '$unplaced don\'t say where they were taken: place them on the route.',
-      if (skipped > 0)
-        '$skipped skipped (photos and videos up to 50 MB: JPEG, PNG, HEIC, MP4, MOV).',
+      if (skipped > 0) '$skipped skipped (${JournalRepository.takes}).',
       if (failed > 0) '$failed couldn\'t upload. Check your connection.',
     ].join(' '));
   }
@@ -178,10 +165,6 @@ class _RideJournalScreenState extends ConsumerState<RideJournalScreen> {
     return showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppColors.card,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
       builder: (_) => _TextEditSheet(
         title: title,
         initial: initial,
@@ -197,10 +180,6 @@ class _RideJournalScreenState extends ConsumerState<RideJournalScreen> {
     final index = await showModalBottomSheet<int>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppColors.card,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
       builder: (_) => _PlaceOnRouteSheet(
         track: _track,
         km: _km,
@@ -218,23 +197,11 @@ class _RideJournalScreenState extends ConsumerState<RideJournalScreen> {
   }
 
   Future<void> _delete(RideMedia media) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title:
-            Text(media.isVideo ? 'Remove this video?' : 'Remove this photo?'),
-        content: const Text('It will be removed from the ride\'s journal.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Remove')),
-        ],
-      ),
-    );
-    if (ok != true) return;
+    final ok = await confirm(context,
+        title: media.isVideo ? 'Remove this video?' : 'Remove this photo?',
+        message: 'It will be removed from the ride\'s journal.',
+        action: 'Remove');
+    if (!ok) return;
     try {
       await _journal.remove(media);
     } catch (_) {
@@ -249,7 +216,7 @@ class _RideJournalScreenState extends ConsumerState<RideJournalScreen> {
     final state = ref.watch(rideJournalProvider(_rideId));
     final journal = state.value;
     final uid = ref.watch(currentUserIdProvider);
-    final mine = uid != null && item.rider.id == uid;
+    final mine = item.isBy(uid);
     final entries = journal == null ? null : _entries(journal.media);
     final ordered = [for (final e in entries ?? const <_Entry>[]) e.media];
     final placed = entries?.where((e) => e.index != null).toList() ?? const [];
@@ -430,9 +397,7 @@ class _RideJournalScreenState extends ConsumerState<RideJournalScreen> {
     final where = [
       if (index != null)
         '${context.units.fixed(_km[index], 1)} ${context.units.distanceUnit} in',
-      if (time != null)
-        '${time.hour.toString().padLeft(2, '0')}:'
-            '${time.minute.toString().padLeft(2, '0')}',
+      if (time != null) clockTime(time),
     ].join(' · ');
     return Padding(
       key: ValueKey(m.id),
